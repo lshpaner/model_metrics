@@ -55,6 +55,8 @@ classifiers = [
 # Correct place for URLs under [project.urls]
 [project.urls]
 "Source Code" = "https://github.com/lshpaner/model_metrics"
+"Documentation" = "https://lshpaner.github.io/model_metrics_docs/"
+"Changelog" = "https://lshpaner.github.io/model_metrics_docs/changelog.html"
 "Leon Shpaner's Website" = "https://www.leonshpaner.com"
 
 [tool.setuptools.packages.find]
