@@ -214,6 +214,10 @@ def align_features(
     -------
     DataFrame with exactly `expected`, in order, indexed like `df`.
     """
+    for name, mode in (("on_unmapped", on_unmapped), ("on_all_nan", on_all_nan)):
+        if mode not in _MODES:
+            raise ValueError(f"{name}={mode!r} is not valid; use raise, warn, or ignore")
+
     if expected is None:
         if model is None:
             raise ValueError("Provide either `model` or `expected`.")
@@ -351,12 +355,13 @@ def _apply_fill(
     return filled
 
 
+_MODES = ("raise", "warn", "ignore")
+
+
 def _report(mode: str, msg: str, payload: list[str]) -> None:
     if not payload or mode == "ignore":
         return
     if mode == "raise":
         raise FeatureContractError(msg)
-    if mode == "warn":
-        warnings.warn(msg, stacklevel=3)
-        return
-    raise ValueError(f"unknown mode {mode!r}; use raise, warn, or ignore")
+    # mode is validated up front in align_features, so this is "warn"
+    warnings.warn(msg, stacklevel=3)
