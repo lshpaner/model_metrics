@@ -117,6 +117,36 @@ def apply_axis_limits(ax, xlim=None, ylim=None):
         ax.set_ylim(ylim)
 
 
+def apply_gridlines(ax, gridlines=True, **grid_kwgs):
+    """
+    Turn gridlines on or off for an axes.
+
+    matplotlib turns the grid on whenever line properties such as ``alpha``
+    are passed to ``ax.grid()``, even when ``visible=False``. This helper only
+    forwards the styling kwargs when gridlines are on, so ``gridlines=False``
+    always hides them.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Axes object to apply gridlines to.
+    gridlines : bool, default=True
+        Whether to show gridlines.
+    **grid_kwgs
+        Line properties passed to ``ax.grid()`` when ``gridlines`` is True
+        (e.g., ``alpha=0.3``, ``linestyle="--"``).
+
+    Examples
+    --------
+    apply_gridlines(ax, gridlines=True, alpha=0.3)
+    apply_gridlines(ax, gridlines=False, alpha=0.3)  # no grid drawn
+    """
+    if gridlines:
+        ax.grid(True, **grid_kwgs)
+    else:
+        ax.grid(False)
+
+
 def apply_plot_title(
     title,
     default_title,

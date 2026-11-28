@@ -1200,16 +1200,25 @@ def test_show_residual_diagnostics_no_gridlines(
     """Test show_residual_diagnostics with gridlines=False."""
     X, y = sample_regression_data
 
+    figs = []
+    mock_show.side_effect = lambda *a, **k: figs.append(plt.gcf())
+
     show_residual_diagnostics(
         trained_regression_model,
         X,
         y,
-        plot_type="fitted",
+        plot_type="all",
         gridlines=False,
         save_plot=False,
     )
 
     assert mock_show.called
+    # Regression: ax.grid(visible=False, alpha=0.3) used to turn the grid on.
+    axes = [ax for fig in figs for ax in fig.get_axes()]
+    assert axes
+    for ax in axes:
+        lines = ax.get_xgridlines() + ax.get_ygridlines()
+        assert not any(line.get_visible() for line in lines)
 
 
 @patch("matplotlib.pyplot.show")

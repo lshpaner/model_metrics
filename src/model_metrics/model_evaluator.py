@@ -90,6 +90,7 @@ from .feature_selection_utils import (
 from model_metrics.plot_utils import (
     save_plot_images,
     apply_axis_limits,
+    apply_gridlines,
     apply_plot_title,
     apply_legend,
     _should_show_in_resid_legend,
@@ -1487,7 +1488,7 @@ def show_roc_curve(
                 ax=ax,
             )
             apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
             if _created_fig:
                 save_plot_images(
                     f"{name.lower().replace(' ', '_')}_roc_auc",
@@ -1705,7 +1706,7 @@ def show_roc_curve(
                     handles=ordered_handles,
                     labels=ordered_labels,
                 )
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
         else:
             if _ax_param is None:
                 fig, ax = plt.subplots(figsize=figsize or (8, 6))
@@ -1777,7 +1778,7 @@ def show_roc_curve(
                     labels=ordered_labels,
                     ax=ax,
                 )
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
             name_clean = name.lower().replace(" ", "_")
             if _created_fig:
                 if group_category is not None:
@@ -1835,7 +1836,7 @@ def show_roc_curve(
                 labels=ordered_labels,
                 ax=_overlay_ax,
             )
-        _overlay_ax.grid(visible=gridlines)
+        apply_gridlines(_overlay_ax, gridlines)
         if _created_fig:
             save_plot_images(
                 "roc_auc_overlay_plot",
@@ -2140,7 +2141,7 @@ def show_pr_curve(
                 ax=ax,
             )
             apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
             if _created_fig:
                 save_plot_images(
                     f"{name.lower().replace(' ', '_')}_precision_recall",
@@ -2264,7 +2265,7 @@ def show_pr_curve(
                 apply_legend("bottom", fontsize=tick_fontsize, ax=ax, ncol=1)
             else:
                 apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
 
         else:
             if _ax_param is None:
@@ -2306,7 +2307,7 @@ def show_pr_curve(
                 apply_legend("bottom", fontsize=tick_fontsize, ncol=1, ax=ax)
             else:
                 apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
             name_clean = name.lower().replace(" ", "_")
             if _created_fig:
                 if group_category is not None:
@@ -2343,7 +2344,7 @@ def show_pr_curve(
             apply_legend("bottom", fontsize=tick_fontsize, ncol=1, ax=_overlay_ax)
         else:
             apply_legend(legend_loc, fontsize=tick_fontsize, ax=_overlay_ax)
-        _overlay_ax.grid(visible=gridlines)
+        apply_gridlines(_overlay_ax, gridlines)
         if _created_fig:
             save_plot_images(
                 "pr_overlay_plot",
@@ -2533,7 +2534,7 @@ def show_lift_chart(
                 ax=ax,
             )
             apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
         else:
             if _ax_param is None:
                 fig, ax = plt.subplots(figsize=figsize or (8, 6))
@@ -2559,7 +2560,7 @@ def show_lift_chart(
                 ax=ax,
             )
             apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
             if _created_fig:
                 save_plot_images(
                     f"{name}_lift",
@@ -2583,7 +2584,7 @@ def show_lift_chart(
             ax=_overlay_ax,
         )
         apply_legend(legend_loc, fontsize=tick_fontsize, ax=_overlay_ax)
-        _overlay_ax.grid(visible=gridlines)
+        apply_gridlines(_overlay_ax, gridlines)
         if _created_fig:
             save_plot_images(
                 "lift_overlay",
@@ -2782,7 +2783,7 @@ def show_gain_chart(
                 ax=ax,
             )
             apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
         else:
             if _ax_param is None:
                 fig, ax = plt.subplots(figsize=figsize or (8, 6))
@@ -2814,7 +2815,7 @@ def show_gain_chart(
                 ax=ax,
             )
             apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
             if _created_fig:
                 save_plot_images(
                     f"{name}_gain",
@@ -2838,7 +2839,7 @@ def show_gain_chart(
             ax=_overlay_ax,
         )
         apply_legend(legend_loc, fontsize=tick_fontsize, ax=_overlay_ax)
-        _overlay_ax.grid(visible=gridlines)
+        apply_gridlines(_overlay_ax, gridlines)
         if _created_fig:
             save_plot_images(
                 "gain_overlay",
@@ -3096,7 +3097,7 @@ def show_calibration_curve(
             )
             apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
             ax.tick_params(axis="both", labelsize=tick_fontsize)
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
             if _created_fig:
                 save_plot_images(
                     f"{name}_Calibration",
@@ -3180,7 +3181,7 @@ def show_calibration_curve(
             )
             apply_legend(legend_loc, fontsize=tick_fontsize)
             plt.tick_params(axis="both", labelsize=tick_fontsize)
-            plt.grid(visible=gridlines)
+            apply_gridlines(plt.gca(), gridlines)
 
             name_clean = name.lower().replace(" ", "_")
             filename = f"{name_clean}_by_{group_category.name}_calibration"
@@ -3283,7 +3284,7 @@ def show_calibration_curve(
             )
             apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
             ax.tick_params(axis="both", labelsize=tick_fontsize)
-            ax.grid(visible=gridlines)
+            apply_gridlines(ax, gridlines)
             if _created_fig:
                 save_plot_images(
                     f"{name}_Calibration",
@@ -3307,7 +3308,7 @@ def show_calibration_curve(
             ax=_overlay_ax,
         )
         apply_legend(legend_loc, fontsize=tick_fontsize, ax=_overlay_ax)
-        _overlay_ax.grid(visible=gridlines)
+        apply_gridlines(_overlay_ax, gridlines)
         if _created_fig:
             save_plot_images(
                 "calibration_overlay",
@@ -3794,7 +3795,7 @@ def plot_threshold_metrics(
         ax.set_xlabel("Thresholds", fontsize=label_fontsize)
         ax.set_ylabel("Metrics", fontsize=label_fontsize)
         ax.tick_params(axis="both", labelsize=tick_fontsize)
-        ax.grid(visible=gridlines)
+        apply_gridlines(ax, gridlines)
         return n_entries
 
     # Main loop over models
@@ -5480,7 +5481,7 @@ def show_residual_diagnostics(
                     fontsize=label_fontsize,
                     ax=ax,
                 )
-                ax.grid(visible=gridlines, alpha=0.3)
+                apply_gridlines(ax, gridlines, alpha=0.3)
                 ax.tick_params(labelsize=tick_fontsize)
                 apply_axis_limits(ax, xlim=xlim, ylim=ylim)
 
@@ -5501,7 +5502,7 @@ def show_residual_diagnostics(
                 )
                 ax.set_xlabel("Theoretical Quantiles", fontsize=label_fontsize)
                 ax.set_ylabel("Sample Quantiles", fontsize=label_fontsize)
-                ax.grid(visible=gridlines, alpha=0.3)
+                apply_gridlines(ax, gridlines, alpha=0.3)
                 ax.tick_params(labelsize=tick_fontsize)
                 apply_axis_limits(ax, xlim=xlim, ylim=ylim)
 
@@ -5558,7 +5559,7 @@ def show_residual_diagnostics(
                     text_wrap=text_wrap,
                     ax=ax,
                 )
-                ax.grid(visible=gridlines, alpha=0.3)
+                apply_gridlines(ax, gridlines, alpha=0.3)
                 ax.tick_params(labelsize=tick_fontsize)
                 apply_axis_limits(ax, xlim=xlim, ylim=ylim)
 
@@ -5620,7 +5621,7 @@ def show_residual_diagnostics(
                     fontsize=label_fontsize,
                     ax=ax,
                 )
-                ax.grid(visible=gridlines, alpha=0.3)
+                apply_gridlines(ax, gridlines, alpha=0.3)
                 ax.tick_params(labelsize=tick_fontsize)
                 apply_axis_limits(ax, xlim=xlim, ylim=ylim)
 
@@ -5682,7 +5683,7 @@ def show_residual_diagnostics(
                         fontsize=label_fontsize,
                     )
 
-                ax.grid(visible=gridlines, alpha=0.3)
+                apply_gridlines(ax, gridlines, alpha=0.3)
                 ax.tick_params(labelsize=tick_fontsize)
                 apply_axis_limits(ax, xlim=xlim, ylim=ylim)
 
@@ -5722,7 +5723,7 @@ def show_residual_diagnostics(
                     fontsize=label_fontsize,
                     ax=ax,
                 )
-                ax.grid(visible=gridlines, alpha=0.3)
+                apply_gridlines(ax, gridlines, alpha=0.3)
                 ax.tick_params(labelsize=tick_fontsize)
                 apply_axis_limits(ax, xlim=xlim, ylim=ylim)
 
@@ -6007,7 +6008,7 @@ def show_residual_diagnostics(
                         ax=ax,
                     )
 
-                    ax.grid(visible=gridlines, alpha=0.3)
+                    apply_gridlines(ax, gridlines, alpha=0.3)
                     ax.tick_params(labelsize=tick_fontsize)
                     apply_axis_limits(ax, xlim=xlim, ylim=ylim)
 
