@@ -1,3 +1,4 @@
+import sys
 import pytest
 import pandas as pd
 import numpy as np
@@ -724,3 +725,33 @@ def test_rowwise_shap_output_unexpected_type(
 
     with pytest.raises(ValueError, match="Unexpected SHAP output type"):
         model_calculator._calculate_shap_values(model, X_test)
+
+
+@pytest.mark.parametrize("shap_flag", ["calculate_shap", "global_shap"])
+def test_generate_predictions_shap_not_installed(
+    model_calculator, sample_data, monkeypatch, shap_flag
+):
+    """Requesting SHAP output without shap installed raises a clear ImportError."""
+    _, X_test, _, y_test = sample_data
+    y_test_df = pd.DataFrame({"outcome_1": y_test, "outcome_2": y_test})
+
+    # Setting the module entry to None makes `import shap` raise ImportError
+    monkeypatch.setitem(sys.modules, "shap", None)
+
+    with pytest.raises(ImportError, match=r"pip install model_metrics\[shap\]"):
+        model_calculator.generate_predictions(X_test, y_test_df, **{shap_flag: True})
+
+
+def test_generate_predictions_without_shap_installed(
+    model_calculator, sample_data, monkeypatch
+):
+    """Predictions without SHAP work when shap is not installed."""
+    _, X_test, _, y_test = sample_data
+    y_test_df = pd.DataFrame({"outcome_1": y_test, "outcome_2": y_test})
+
+    monkeypatch.setitem(sys.modules, "shap", None)
+
+    result_df = model_calculator.generate_predictions(X_test, y_test_df)
+
+    assert isinstance(result_df, pd.DataFrame)
+    assert "y_pred_proba" in result_df.columns
