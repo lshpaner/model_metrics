@@ -1,7 +1,6 @@
 import pandas as pd
 import numpy as np
 from tqdm import tqdm
-import shap
 
 
 class ModelCalculator:
@@ -101,6 +100,10 @@ class ModelCalculator:
             - ``global_shap`` and ``global_coefficients``
             - ``global_coefficients`` and ``subset_results``
             - ``global_shap`` and ``subset_results``
+
+        ImportError
+            If ``calculate_shap`` or ``global_shap`` is True and the optional
+            ``shap`` dependency is not installed.
         """
 
         # Define conflicting conditions and their error messages
@@ -130,6 +133,16 @@ class ModelCalculator:
         for condition, message in conflicts:
             if condition:
                 raise ValueError(message)
+
+        # shap is an optional dependency; fail early if SHAP output is requested
+        if calculate_shap or global_shap:
+            try:
+                import shap  # noqa: F401
+            except ImportError as e:
+                raise ImportError(
+                    "SHAP calculations require the optional 'shap' dependency. "
+                    "Install it with: pip install model_metrics[shap]"
+                ) from e
 
         results = []
 
@@ -379,6 +392,8 @@ class ModelCalculator:
         shap.Explainer subclass
             The appropriate SHAP explainer instance.
         """
+        import shap
+
         # Reject models without predict_proba before attempting any explainer
         if not hasattr(model, "predict_proba"):
             raise ValueError("Unsupported model or pipeline structure.")
