@@ -3,6 +3,7 @@ name: Publish `model_metrics` Python Package
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 jobs:
   build:
