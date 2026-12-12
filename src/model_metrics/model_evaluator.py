@@ -15,7 +15,6 @@ from matplotlib.lines import Line2D
 from unittest.mock import patch
 
 from sklearn.cluster import KMeans
-from sklearn.calibration import calibration_curve
 from sklearn.metrics import (
     auc,
     average_precision_score,
@@ -50,6 +49,10 @@ from model_metrics.metrics_utils import (
     _resolve_classes,
     _is_multiclass_model,
     _class_support,
+    _calibration_bins,
+    _calibration_ci,
+    _CALIBRATION_STRATEGIES,
+    _CALIBRATION_CI_METHODS,
     compute_regression_metrics,
     compute_leverage_and_cooks_distance,
     compute_residual_diagnostics,
@@ -2869,6 +2872,47 @@ def show_gain_chart(
 ################################################################################
 
 
+def _draw_calibration_extras(
+    ax,
+    cal,
+    color,
+    show_ci=False,
+    ci_method="wilson",
+    ci_level=0.95,
+    show_bin_counts=False,
+    fontsize=10,
+):
+    """
+    Draw per-bin confidence intervals and bin counts on a calibration curve.
+
+    `cal` is the dict returned by `_calibration_bins`, so the error bars and
+    labels always sit on the same points as the curve.
+    """
+    x, y = cal["mean_pred"], cal["frac_pos"]
+    if show_ci:
+        lo, hi = _calibration_ci(cal["events"], cal["n"], ci_method, ci_level)
+        ax.errorbar(
+            x,
+            y,
+            yerr=np.vstack([y - lo, hi - y]),
+            fmt="none",
+            ecolor=color,
+            elinewidth=1,
+            capsize=3,
+        )
+    if show_bin_counts:
+        for xi, yi, ni in zip(x, y, cal["n"]):
+            ax.annotate(
+                f"n={ni:,}",
+                (xi, yi),
+                textcoords="offset points",
+                xytext=(0, 7),
+                ha="center",
+                fontsize=max(fontsize - 2, 6),
+                color=color,
+            )
+
+
 def show_calibration_curve(
     model=None,
     X=None,
@@ -2902,6 +2946,11 @@ def show_calibration_curve(
     ax=None,
     class_labels=None,
     show_class_counts=True,
+    strategy="uniform",
+    show_ci=False,
+    ci_method="wilson",
+    ci_level=0.95,
+    show_bin_counts=False,
     **kwargs,
 ):
     """
@@ -2948,7 +2997,8 @@ def show_calibration_curve(
       "perfectly calibrated" line. Caller-supplied values take precedence over
       defaults; the dict is never mutated.
     - group_category (array-like, optional): A categorical series to plot
-      subgroup calibration curves.
+      subgroup calibration curves. Respects `ax`: when `ax` is supplied, the
+      subgroup curves are drawn into it and the plot is not shown or saved.
     - legend_loc (str, optional): Location for the legend. Standard matplotlib
       locations like 'best', 'upper right', 'lower left', etc., or 'bottom' to
       place legend below the plot (default: 'best').
@@ -2959,8 +3009,24 @@ def show_calibration_curve(
     - show_class_counts (bool, default=True): For multiclass models, append
       each class's one-vs-rest support (count and prevalence in `y`) to its
       legend entry.
+    - strategy (str, default="uniform"): How bin edges are set. "uniform"
+      uses `bins` equal-width bins on [0, 1]. "quantile" uses bins holding
+      roughly equal numbers of samples, which keeps the curve readable when
+      predictions bunch at low risk (rare outcomes).
+    - show_ci (bool, default=False): Draw a confidence interval for the
+      observed fraction of positives in each bin as an error bar, in the
+      same color as its curve.
+    - ci_method (str, default="wilson"): Interval method used when
+      `show_ci=True`. Currently "wilson" (Wilson score interval).
+    - ci_level (float, default=0.95): Confidence level for the intervals,
+      strictly between 0 and 1.
+    - show_bin_counts (bool, default=False): Annotate each calibration
+      point with the number of samples in its bin.
 
     Raises:
+    - ValueError: If `strategy` is not "uniform" or "quantile".
+    - ValueError: If `ci_method` is not a supported interval method, or
+      `ci_level` is not between 0 and 1.
     - ValueError: If both `subplots=True` and `overlay=True` are set (incompatible).
     - ValueError: If `group_category` used w/ either `overlay=True` or `subplots=True`.
     - ValueError: If length of `curve_kwgs` does not match number of models.
@@ -2989,6 +3055,32 @@ def show_calibration_curve(
     # Error checks for incompatible display modes
     if overlay and subplots:
         raise ValueError("`subplots` cannot be set to True when `overlay` is True.")
+
+    # Validate binning and interval options up front
+    if strategy not in _CALIBRATION_STRATEGIES:
+        raise ValueError(
+            f"`strategy` must be one of {_CALIBRATION_STRATEGIES}, got {strategy!r}."
+        )
+    if ci_method not in _CALIBRATION_CI_METHODS:
+        raise ValueError(
+            f"`ci_method` must be one of {tuple(_CALIBRATION_CI_METHODS)}, "
+            f"got {ci_method!r}."
+        )
+    if not 0 < ci_level < 1:
+        raise ValueError(f"`ci_level` must be between 0 and 1, got {ci_level!r}.")
+
+    # Error bars and bin-count labels, shared by every plotting path
+    def _draw_extras(target_ax, line, cal):
+        _draw_calibration_extras(
+            target_ax,
+            cal,
+            color=line.get_color(),
+            show_ci=show_ci,
+            ci_method=ci_method,
+            ci_level=ci_level,
+            show_bin_counts=show_bin_counts,
+            fontsize=tick_fontsize,
+        )
 
     if group_category is not None and (overlay or subplots):
         raise ValueError(
@@ -3065,9 +3157,8 @@ def show_calibration_curve(
             }
             for j, c in enumerate(classes):
                 yt = (y_true_arr == c).astype(int)
-                prob_true, prob_pred = calibration_curve(
-                    yt, y_prob_curr[:, j], n_bins=bins
-                )
+                cal = _calibration_bins(yt, y_prob_curr[:, j], bins, strategy)
+                prob_true, prob_pred = cal["frac_pos"], cal["mean_pred"]
                 parts = []
                 if show_brier_score:
                     c_brier = brier_score_loss(yt, y_prob_curr[:, j])
@@ -3077,7 +3168,7 @@ def show_calibration_curve(
                 legend_label = f"{c} vs rest"
                 if parts:
                     legend_label += f" ({'; '.join(parts)})"
-                ax.plot(
+                (line,) = ax.plot(
                     prob_pred,
                     prob_true,
                     marker=marker,
@@ -3085,6 +3176,7 @@ def show_calibration_curve(
                     **class_style,
                     **kwargs,
                 )
+                _draw_extras(ax, line, cal)
             ax.plot([0, 1], [0, 1], label="Perfectly Calibrated", **_ls_kwgs)
             ax.set_xlabel(xlabel, fontsize=label_fontsize)
             ax.set_ylabel(ylabel, fontsize=label_fontsize)
@@ -3130,7 +3222,12 @@ def show_calibration_curve(
         if group_category is not None:
             group_series = pd.Series(group_category)
             unique_groups = group_series.dropna().unique()
-            plt.figure(figsize=figsize or (8, 6))
+            if _ax_param is None:
+                fig, ax = plt.subplots(figsize=figsize or (8, 6))
+                _created_fig = True
+            else:
+                ax = _ax_param
+                _created_fig = False
 
             for group_val in unique_groups:
                 group_idx = group_series == group_val
@@ -3145,9 +3242,8 @@ def show_calibration_curve(
                     )
                     continue
 
-                prob_true, prob_pred = calibration_curve(
-                    y_group, prob_group, n_bins=bins
-                )
+                cal = _calibration_bins(y_group, prob_group, bins, strategy)
+                prob_true, prob_pred = cal["frac_pos"], cal["mean_pred"]
                 brier = (
                     brier_score_loss(y_group, prob_group) if show_brier_score else None
                 )
@@ -3155,7 +3251,7 @@ def show_calibration_curve(
                 if show_brier_score:
                     legend_label += f" (Brier: {brier:.{brier_decimals}f})"
 
-                plt.plot(
+                (line,) = ax.plot(
                     prob_pred,
                     prob_true,
                     marker=marker,
@@ -3163,45 +3259,44 @@ def show_calibration_curve(
                     **curve_style,
                     **kwargs,
                 )
+                _draw_extras(ax, line, cal)
 
-            plt.plot(
+            ax.plot(
                 [0, 1],
                 [0, 1],
                 label="Perfectly Calibrated",
                 **_ls_kwgs,
             )
 
-            plt.xlabel(xlabel, fontsize=label_fontsize)
-            plt.ylabel(ylabel, fontsize=label_fontsize)
+            ax.set_xlabel(xlabel, fontsize=label_fontsize)
+            ax.set_ylabel(ylabel, fontsize=label_fontsize)
             apply_plot_title(
                 title,
                 default_title=f"Calibration Curve: {name}",
                 text_wrap=text_wrap,
                 fontsize=label_fontsize,
+                ax=ax,
             )
-            apply_legend(legend_loc, fontsize=tick_fontsize)
-            plt.tick_params(axis="both", labelsize=tick_fontsize)
-            apply_gridlines(plt.gca(), gridlines)
+            apply_legend(legend_loc, fontsize=tick_fontsize, ax=ax)
+            ax.tick_params(axis="both", labelsize=tick_fontsize)
+            apply_gridlines(ax, gridlines)
 
-            name_clean = name.lower().replace(" ", "_")
-            filename = f"{name_clean}_by_{group_category.name}_calibration"
-            save_plot_images(
-                filename,
-                save_plot,
-                image_path_png,
-                image_path_svg,
-                image_filename=image_filename,
-            )
-
-            plt.show()
+            if _created_fig:
+                name_clean = name.lower().replace(" ", "_")
+                filename = f"{name_clean}_by_{group_category.name}_calibration"
+                save_plot_images(
+                    filename,
+                    save_plot,
+                    image_path_png,
+                    image_path_svg,
+                    image_filename=image_filename,
+                )
+                plt.show()
             continue  # Skip standard rendering
 
         # STANDARD CALIBRATION
-        prob_true, prob_pred = calibration_curve(
-            y_true,
-            y_prob_curr,
-            n_bins=bins,
-        )
+        cal = _calibration_bins(y_true, y_prob_curr, bins, strategy)
+        prob_true, prob_pred = cal["frac_pos"], cal["mean_pred"]
         brier_score = (
             brier_score_loss(y_true, y_prob_curr) if show_brier_score else None
         )
@@ -3211,7 +3306,7 @@ def show_calibration_curve(
 
         # PLOT IN OVERLAY
         if overlay:
-            _overlay_ax.plot(
+            (line,) = _overlay_ax.plot(
                 prob_pred,
                 prob_true,
                 marker=marker,
@@ -3219,11 +3314,12 @@ def show_calibration_curve(
                 **curve_style,
                 **kwargs,
             )
+            _draw_extras(_overlay_ax, line, cal)
 
         # PLOT IN SUBPLOTS
         elif subplots:
             ax = axes[idx]
-            ax.plot(
+            (line,) = ax.plot(
                 prob_pred,
                 prob_true,
                 marker=marker,
@@ -3231,6 +3327,7 @@ def show_calibration_curve(
                 **curve_style,
                 **kwargs,
             )
+            _draw_extras(ax, line, cal)
             ax.plot(
                 [0, 1],
                 [0, 1],
@@ -3259,7 +3356,7 @@ def show_calibration_curve(
             else:
                 ax = _ax_param
                 _created_fig = False
-            ax.plot(
+            (line,) = ax.plot(
                 prob_pred,
                 prob_true,
                 marker=marker,
@@ -3267,6 +3364,7 @@ def show_calibration_curve(
                 **curve_style,
                 **kwargs,
             )
+            _draw_extras(ax, line, cal)
             ax.plot(
                 [0, 1],
                 [0, 1],

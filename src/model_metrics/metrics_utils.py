@@ -513,6 +513,139 @@ def _class_support(y_true, c):
     return f"n = {n_c:,}, {n_c / len(y_arr):.1%}"
 
 
+################################################################################
+######################## Calibration Binning Helpers ###########################
+################################################################################
+
+_CALIBRATION_STRATEGIES = ("uniform", "quantile")
+
+
+def _calibration_bins(y_true, y_prob, n_bins, strategy="uniform"):
+    """
+    Bin predicted probabilities and return per-bin calibration statistics.
+
+    Uses the same bin edges and bin assignment as
+    `sklearn.calibration.calibration_curve`, so `frac_pos` and `mean_pred`
+    match its `prob_true` and `prob_pred` exactly. Empty bins are dropped.
+
+    Parameters:
+    - y_true (array-like): True binary labels, coded {0, 1} or {-1, 1}.
+    - y_prob (array-like): Predicted probabilities of the positive class.
+    - n_bins (int): Number of bins.
+    - strategy (str, default="uniform"): "uniform" for equal-width bins on
+      [0, 1], "quantile" for bins holding roughly equal numbers of samples.
+
+    Returns:
+    - dict with numpy arrays, one entry per non-empty bin:
+      "mean_pred" (mean predicted probability), "frac_pos" (observed
+      fraction of positives), "n" (samples in bin), "events" (positives
+      in bin).
+
+    Raises:
+    - ValueError: If `strategy` is not "uniform" or "quantile", if `y_prob`
+      falls outside [0, 1], or if `y_true` is not binary {0, 1} or {-1, 1}.
+    """
+    if strategy not in _CALIBRATION_STRATEGIES:
+        raise ValueError(
+            f"`strategy` must be one of {_CALIBRATION_STRATEGIES}, got {strategy!r}."
+        )
+
+    y_true = np.asarray(y_true).ravel()
+    y_prob = np.asarray(y_prob, dtype=float).ravel()
+    if len(y_true) != len(y_prob):
+        raise ValueError(
+            f"`y_true` and `y_prob` lengths differ ({len(y_true)} vs {len(y_prob)})."
+        )
+    if y_prob.min() < 0 or y_prob.max() > 1:
+        raise ValueError("y_prob has values outside [0, 1].")
+
+    labels = np.unique(y_true)
+    if not (np.isin(labels, [0, 1]).all() or np.isin(labels, [-1, 1]).all()):
+        raise ValueError(
+            f"Calibration requires binary labels coded {{0, 1}} or {{-1, 1}}. "
+            f"Provided labels {labels}."
+        )
+    y_pos = (y_true == 1).astype(float)
+
+    # same edges sklearn uses
+    if strategy == "quantile":
+        edges = np.percentile(y_prob, np.linspace(0, 1, n_bins + 1) * 100)
+    else:
+        edges = np.linspace(0.0, 1.0, n_bins + 1)
+
+    bin_ids = np.searchsorted(edges[1:-1], y_prob)
+    n = np.bincount(bin_ids, minlength=n_bins)
+    events = np.bincount(bin_ids, weights=y_pos, minlength=n_bins)
+    pred_sum = np.bincount(bin_ids, weights=y_prob, minlength=n_bins)
+
+    keep = n != 0
+    n, events, pred_sum = n[keep], events[keep], pred_sum[keep]
+    return {
+        "mean_pred": pred_sum / n,
+        "frac_pos": events / n,
+        "n": n,
+        "events": events.astype(int),
+    }
+
+
+def _wilson_ci(k, n, z=1.96):
+    """
+    Wilson score interval for a binomial proportion k / n.
+
+    The bounds are clamped so the interval always contains the observed
+    proportion and stays within [0, 1]. Without the clamp, floating-point
+    error at k = 0 or k = n can push a bound a hair past p, which gives a
+    negative error-bar length.
+
+    Returns:
+    - (lower, upper) tuple of floats; (nan, nan) when n is 0.
+    """
+    if n == 0:
+        return np.nan, np.nan
+    p = k / n
+    denom = 1 + z**2 / n
+    centre = (p + z**2 / (2 * n)) / denom
+    half = z * np.sqrt(p * (1 - p) / n + z**2 / (4 * n**2)) / denom
+    lo = max(0.0, min(centre - half, p))
+    hi = min(1.0, max(centre + half, p))
+    return lo, hi
+
+
+# interval methods available to `_calibration_ci`; add "clopper_pearson" here
+_CALIBRATION_CI_METHODS = {"wilson": _wilson_ci}
+
+
+def _calibration_ci(events, n, method="wilson", level=0.95):
+    """
+    Per-bin confidence intervals for the observed fraction of positives.
+
+    Parameters:
+    - events (array-like): Positives per bin.
+    - n (array-like): Samples per bin.
+    - method (str, default="wilson"): Interval method. One of the keys of
+      `_CALIBRATION_CI_METHODS`.
+    - level (float, default=0.95): Confidence level, strictly between 0 and 1.
+
+    Returns:
+    - (lower, upper) tuple of numpy arrays, one value per bin.
+
+    Raises:
+    - ValueError: If `method` is unknown or `level` is not in (0, 1).
+    """
+    if method not in _CALIBRATION_CI_METHODS:
+        raise ValueError(
+            f"`ci_method` must be one of {tuple(_CALIBRATION_CI_METHODS)}, "
+            f"got {method!r}."
+        )
+    if not 0 < level < 1:
+        raise ValueError(f"`ci_level` must be between 0 and 1, got {level!r}.")
+
+    z = norm.ppf(1 - (1 - level) / 2)
+    ci_func = _CALIBRATION_CI_METHODS[method]
+    bounds = np.array([ci_func(k, m, z=z) for k, m in zip(events, n)], dtype=float)
+    return bounds[:, 0], bounds[:, 1]
+
+
 def compute_multiclass_metrics(
     y_true, y_pred, y_prob, classes, average="macro", decimal_places=3
 ):
