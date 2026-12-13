@@ -552,52 +552,184 @@ def compute_classification_metrics(y_true, y_pred, y_prob, threshold, decimal_pl
     }
 
 
+_BOOTSTRAP_CI_METHODS = ("percentile", "basic", "bca")
+
+
+def _auc_jackknife(y_true, y_prob):
+    """
+    Leave-one-out ROC AUC values, computed exactly from placement values.
+
+    Dropping positive i gives (m * AUC - V_i) / (m - 1), where V_i is the
+    share of negatives scored below it (ties count half); dropping negative j
+    gives (n * AUC - W_j) / (n - 1), with W_j the share of positives above it.
+    """
+    pos = np.sort(y_prob[y_true == 1])
+    neg = np.sort(y_prob[y_true == 0])
+    m, n = len(pos), len(neg)
+    s_pos = y_prob[y_true == 1]
+    s_neg = y_prob[y_true == 0]
+    v = (np.searchsorted(neg, s_pos, "left") + np.searchsorted(neg, s_pos, "right")) / (
+        2 * n
+    )
+    w = (
+        2 * m
+        - np.searchsorted(pos, s_neg, "left")
+        - np.searchsorted(pos, s_neg, "right")
+    ) / (2 * m)
+    auc = v.mean()
+    out = np.empty(len(y_true))
+    out[y_true == 1] = (m * auc - v) / (m - 1) if m > 1 else np.nan
+    out[y_true == 0] = (n * auc - w) / (n - 1) if n > 1 else np.nan
+    return out
+
+
+def _bca_acceleration(theta_jack):
+    """Acceleration constant from jackknife replicates (Efron 1987)."""
+    theta_jack = theta_jack[np.isfinite(theta_jack)]
+    d = theta_jack.mean() - theta_jack
+    den = 6 * np.sum(d**2) ** 1.5
+    return float(np.sum(d**3) / den) if den > 0 else 0.0
+
+
+def _jackknife_replicates(metric, y_true, y_prob, max_groups=500, seed=0):
+    """
+    Jackknife replicates for one metric: exact leave-one-out for AUC and
+    Brier Score; for Average Precision, exact up to `max_groups` rows and a
+    grouped (delete-a-block) jackknife with `max_groups` blocks beyond that.
+    """
+    n = len(y_true)
+    if metric == "AUC ROC":
+        return _auc_jackknife(y_true, y_prob)
+    if metric == "Brier Score":
+        sq = (y_true - y_prob) ** 2
+        return (sq.sum() - sq) / (n - 1)
+    # Average Precision
+    if n <= max_groups:
+        blocks = [np.array([i]) for i in range(n)]
+    else:
+        order = np.random.default_rng(seed).permutation(n)
+        blocks = np.array_split(order, max_groups)
+    keep = np.ones(n, bool)
+    reps = []
+    for b in blocks:
+        keep[b] = False
+        yt = y_true[keep]
+        reps.append(
+            average_precision_score(yt, y_prob[keep])
+            if 0 < yt.sum() < len(yt)
+            else np.nan
+        )
+        keep[b] = True
+    return np.asarray(reps)
+
+
 def _bootstrap_metric_cis(
-    y_true, y_prob, n_bootstraps=1000, ci_level=0.95, random_state=None, decimal_places=3
+    y_true,
+    y_prob,
+    n_bootstraps=1000,
+    ci_level=0.95,
+    random_state=None,
+    decimal_places=3,
+    ci_method="percentile",
+    stratified=False,
 ):
     """
-    Percentile bootstrap confidence intervals for AUC ROC, Average Precision,
-    and Brier Score.
+    Bootstrap confidence intervals for AUC ROC, Average Precision, and
+    Brier Score.
 
-    Rows are resampled with replacement; resamples that contain a single
-    class are skipped, since AUC and AP are undefined for them.
+    Each resample draws n rows with replacement, keeping labels paired with
+    their predictions. With `stratified=True`, events and non-events are
+    resampled separately, so every resample keeps the original event count;
+    otherwise resamples with a single class are skipped, since AUC and AP are
+    undefined for them.
+
+    Interval methods:
+    - "percentile": the alpha/2 and 1 - alpha/2 quantiles of the bootstrap
+      estimates.
+    - "basic": the percentile interval reflected around the estimate,
+      (2 * est - upper quantile, 2 * est - lower quantile).
+    - "bca": bias-corrected and accelerated (Efron 1987). The bias correction
+      comes from the share of bootstrap estimates below the full-sample
+      estimate; the acceleration from jackknife replicates.
 
     Returns:
     - dict mapping "<metric> <level>% CI" to a "(lower, upper)" string.
 
     Raises:
-    - ValueError: If `n_bootstraps` is below 1 or `ci_level` is not in (0, 1).
+    - ValueError: If `n_bootstraps` is below 1, `ci_level` is not in (0, 1),
+      or `ci_method` is unknown.
     """
     if not isinstance(n_bootstraps, (int, np.integer)) or n_bootstraps < 1:
-        raise ValueError(f"`n_bootstraps` must be a positive integer, got {n_bootstraps!r}.")
+        raise ValueError(
+            f"`n_bootstraps` must be a positive integer, got {n_bootstraps!r}."
+        )
     if not 0 < ci_level < 1:
         raise ValueError(f"`ci_level` must be between 0 and 1, got {ci_level!r}.")
+    if ci_method not in _BOOTSTRAP_CI_METHODS:
+        raise ValueError(
+            f"`ci_method` must be one of {_BOOTSTRAP_CI_METHODS}, got {ci_method!r}."
+        )
 
     yt = np.asarray(y_true).ravel().astype(int)
     yp = np.asarray(y_prob, dtype=float).ravel()
     n = len(yt)
     rng = np.random.default_rng(random_state)
+    pos_idx, neg_idx = np.flatnonzero(yt == 1), np.flatnonzero(yt == 0)
 
-    scores = {"AUC ROC": [], "Average Precision": [], "Brier Score": []}
+    metric_funcs = {
+        "AUC ROC": roc_auc_score,
+        "Average Precision": average_precision_score,
+        "Brier Score": brier_score_loss,
+    }
+    estimates = {k: f(yt, yp) for k, f in metric_funcs.items()}
+    scores = {k: [] for k in metric_funcs}
     for _ in range(n_bootstraps):
-        idx = rng.integers(0, n, n)
+        if stratified:
+            idx = np.concatenate(
+                [
+                    rng.choice(pos_idx, len(pos_idx), replace=True),
+                    rng.choice(neg_idx, len(neg_idx), replace=True),
+                ]
+            )
+        else:
+            idx = rng.integers(0, n, n)
         yt_b, yp_b = yt[idx], yp[idx]
         if yt_b.min() == yt_b.max():
             continue
-        scores["AUC ROC"].append(roc_auc_score(yt_b, yp_b))
-        scores["Average Precision"].append(average_precision_score(yt_b, yp_b))
-        scores["Brier Score"].append(brier_score_loss(yt_b, yp_b))
+        for k, f in metric_funcs.items():
+            scores[k].append(f(yt_b, yp_b))
 
     pct = f"{ci_level * 100:g}%"
-    tail = (1 - ci_level) / 2 * 100
+    alpha = 1 - ci_level
     d = decimal_places
     out = {}
     for metric, vals in scores.items():
-        if vals:
-            lo, hi = np.percentile(vals, [tail, 100 - tail])
-            out[f"{metric} {pct} CI"] = f"({lo:.{d}f}, {hi:.{d}f})"
+        vals = np.asarray(vals)
+        key = f"{metric} {pct} CI"
+        if vals.size == 0:
+            out[key] = ""
+            continue
+        est = estimates[metric]
+        if ci_method == "bca":
+            if np.all(vals == vals[0]):
+                lo = hi = float(vals[0])
+            else:
+                # bias correction; clipped so z0 stays finite
+                prop = np.mean(vals < est)
+                prop = np.clip(prop, 0.5 / vals.size, 1 - 0.5 / vals.size)
+                z0 = norm.ppf(prop)
+                a = _bca_acceleration(_jackknife_replicates(metric, yt, yp))
+                z = norm.ppf([alpha / 2, 1 - alpha / 2])
+                adj = norm.cdf(z0 + (z0 + z) / (1 - a * (z0 + z)))
+                lo, hi = np.quantile(vals, adj)
         else:
-            out[f"{metric} {pct} CI"] = ""
+            q_lo, q_hi = np.quantile(vals, [alpha / 2, 1 - alpha / 2])
+            lo, hi = (
+                (2 * est - q_hi, 2 * est - q_lo)
+                if ci_method == "basic"
+                else (q_lo, q_hi)
+            )
+        out[key] = f"({lo:.{d}f}, {hi:.{d}f})"
     return out
 
 

@@ -154,3 +154,118 @@ def test_multiclass_rejected():
     y = np.tile([0, 1, 2], 5)
     with pytest.raises(ValueError, match="multiclass"):
         summarize_model_performance(y_prob=p, y=y, bootstrap_ci=True)
+
+
+################################################################################
+######################### Interval methods and strata ##########################
+################################################################################
+
+from model_metrics.metrics_utils import _auc_jackknife, _jackknife_replicates
+from sklearn.metrics import brier_score_loss, average_precision_score
+
+
+def test_auc_jackknife_matches_brute_force(binary):
+    y, p = binary
+    y, p = y[:300], p[:300]
+    jk = _auc_jackknife(y, p)
+    bf = [roc_auc_score(np.delete(y, i), np.delete(p, i)) for i in range(len(y))]
+    np.testing.assert_allclose(jk, bf, atol=1e-12)
+
+
+def test_brier_and_ap_jackknife_match_brute_force(binary):
+    y, p = binary
+    y, p = y[:200], p[:200]
+    bf_b = [brier_score_loss(np.delete(y, i), np.delete(p, i)) for i in range(200)]
+    bf_ap = [
+        average_precision_score(np.delete(y, i), np.delete(p, i)) for i in range(200)
+    ]
+    np.testing.assert_allclose(
+        _jackknife_replicates("Brier Score", y, p), bf_b, atol=1e-12
+    )
+    np.testing.assert_allclose(
+        _jackknife_replicates("Average Precision", y, p), bf_ap, atol=1e-12
+    )
+
+
+def test_ap_jackknife_uses_blocks_for_large_n(binary):
+    y, p = binary
+    reps = _jackknife_replicates("Average Precision", y, p, max_groups=100)
+    assert len(reps) == 100
+
+
+def test_basic_interval_is_reflected_percentile(binary):
+    y, p = binary
+    kw = dict(n_bootstraps=300, random_state=5, decimal_places=10)
+    perc = _bootstrap_metric_cis(y, p, ci_method="percentile", **kw)
+    basic = _bootstrap_metric_cis(y, p, ci_method="basic", **kw)
+    auc = roc_auc_score(y, p)
+    plo, phi = _ci(perc["AUC ROC 95% CI"])
+    blo, bhi = _ci(basic["AUC ROC 95% CI"])
+    assert blo == pytest.approx(2 * auc - phi, abs=1e-9)
+    assert bhi == pytest.approx(2 * auc - plo, abs=1e-9)
+
+
+@pytest.mark.parametrize("method", ["percentile", "basic", "bca"])
+def test_methods_close_to_scipy(binary, method):
+    """With many resamples, each method agrees with scipy.stats.bootstrap."""
+    from scipy.stats import bootstrap
+
+    y, p = binary
+    y, p = y[:400], p[:400]
+    ours = _bootstrap_metric_cis(
+        y, p, n_bootstraps=4000, random_state=1, ci_method=method, decimal_places=6
+    )
+    ref = bootstrap(
+        (y, p),
+        lambda a, b: roc_auc_score(a, b),
+        paired=True,
+        vectorized=False,
+        n_resamples=4000,
+        method="BCa" if method == "bca" else method,
+        random_state=2,
+    ).confidence_interval
+    lo, hi = _ci(ours["AUC ROC 95% CI"])
+    assert lo == pytest.approx(ref.low, abs=0.01)
+    assert hi == pytest.approx(ref.high, abs=0.01)
+
+
+def test_stratified_keeps_event_count(binary, monkeypatch):
+    y, p = binary
+    seen = []
+    import model_metrics.metrics_utils as mu
+
+    real = mu.roc_auc_score
+
+    def spy(yt, yp):
+        seen.append(int(np.sum(yt)))
+        return real(yt, yp)
+
+    monkeypatch.setattr(mu, "roc_auc_score", spy)
+    _bootstrap_metric_cis(y, p, n_bootstraps=50, random_state=0, stratified=True)
+    # first call is the full-sample estimate; every resample keeps the count
+    assert set(seen) == {int(y.sum())}
+
+
+def test_summarize_passes_method_and_strata(binary):
+    y, p = binary
+    kw = dict(y_prob=p, y=y, return_df=True, bootstrap_ci=True, n_bootstraps=200)
+    a = summarize_model_performance(
+        random_state=3, ci_method="bca", stratified=True, **kw
+    )
+    b = summarize_model_performance(random_state=3, **kw)
+    ca = a.set_index("Metrics").loc["AUC ROC 95% CI", "Model 1"]
+    cb = b.set_index("Metrics").loc["AUC ROC 95% CI", "Model 1"]
+    assert ca != cb
+
+
+def test_rare_outcome_unstratified_skips_single_class():
+    y = np.zeros(60, int)
+    y[0] = 1
+    p = np.linspace(0, 1, 60)
+    out = _bootstrap_metric_cis(y, p, n_bootstraps=100, random_state=0)
+    assert out["AUC ROC 95% CI"].startswith("(")
+
+
+def test_unknown_method():
+    with pytest.raises(ValueError, match="ci_method"):
+        _bootstrap_metric_cis([0, 1, 0, 1], [0.1, 0.9, 0.2, 0.7], ci_method="t")

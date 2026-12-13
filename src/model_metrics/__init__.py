@@ -13,6 +13,7 @@ from .decision_curve import *
 from .reclassification import *
 from .subgroup_forest import *
 from .delong_heatmap import *
+from .class_separation import *
 from .logo import *
 
 # Detailed Documentation

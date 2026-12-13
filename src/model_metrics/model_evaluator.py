@@ -134,6 +134,8 @@ def summarize_model_performance(
     n_bootstraps=1000,
     ci_level=0.95,
     random_state=None,
+    ci_method="percentile",
+    stratified=False,
 ):
     """
     Summarize performance metrics for classification or regression models.
@@ -205,13 +207,24 @@ def summarize_model_performance(
         confidence intervals for AUC ROC, Average Precision, and Brier Score
         as rows directly below each metric (for example "AUC ROC 95% CI").
         Grouped output gets intervals for each group. Rows are resampled with
-        replacement; resamples containing a single class are skipped.
+        replacement, each the size of the original data; resamples containing
+        a single class are skipped.
     n_bootstraps : int, default=1000
         Number of bootstrap resamples when `bootstrap_ci=True`.
     ci_level : float, default=0.95
         Confidence level for the bootstrap intervals.
     random_state : int or None, default=None
         Seed for the bootstrap resampling, for reproducible intervals.
+    ci_method : {"percentile", "basic", "bca"}, default="percentile"
+        Bootstrap interval method. "percentile" uses the quantiles of the
+        bootstrap estimates. "basic" reflects them around the estimate.
+        "bca" (bias-corrected and accelerated, Efron 1987) adjusts for bias
+        and skew in the bootstrap distribution, using jackknife replicates
+        for the acceleration; it is the better choice for small samples or
+        metrics near their bounds (for example AUC close to 1).
+    stratified : bool, default=False
+        If True, resample events and non-events separately so every
+        resample keeps the original event count. Useful for rare outcomes.
 
     Returns
     -------
@@ -238,7 +251,7 @@ def summarize_model_performance(
           `group_category`.
         - If `split_by_model=True` is used without `per_class=True`.
         - If `bootstrap_ci=True` is used with regression or multiclass
-          models, or `n_bootstraps` / `ci_level` are invalid.
+          models, or `n_bootstraps` / `ci_level` / `ci_method` are invalid.
     NotImplementedError
         If a k-fold model is passed for a multiclass task.
     """
@@ -384,6 +397,8 @@ def summarize_model_performance(
                                 ci_level,
                                 random_state,
                                 decimal_places,
+                                ci_method,
+                                stratified,
                             )
                         )
                     return out
