@@ -130,7 +130,7 @@ class TestRocClassCounts:
 
     def test_counts_follow_the_split_passed(self, mc_data, ax):
         y, y_prob = mc_data
-        keep = np.asarray(y != 0)  # drop class "a" entirely
+        keep = np.array(y != 0)  # drop class "a" entirely (writable copy)
         keep[np.flatnonzero(y == 0)[:100]] = True  # keep 100 of class "a"
         show_roc_curve(
             y_prob=y_prob[keep], y=y[keep], class_labels=CLASS_LABELS, ax=ax

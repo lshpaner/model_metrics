@@ -10,9 +10,6 @@ from .align_features import *
 from .funnel_plot import *
 from .logo import *
 
-import sys
-import builtins
-
 # Detailed Documentation
 
 
@@ -28,35 +25,15 @@ PyPI: https://pypi.org/project/model-metrics/
 Documentation: https://lshpaner.github.io/model_metrics_docs/
 
 
-Version: 0.0.7a4
+Version: 0.0.7a5
 
 """
 
-# Assign only the detailed documentation to __doc__
-__doc__ = detailed_doc
+# help(model_metrics) shows the logo and documentation through the standard
+# pydoc machinery, so nothing global is changed on import
+__doc__ = model_metrics_logo + detailed_doc
 
 
-__version__ = "0.0.7a4"
+__version__ = "0.0.7a5"
 __author__ = "Leonid Shpaner, Arthur Funnell"
 __email__ = "lshpaner@ucla.edu, alafunnell@gmail.com"
-
-
-# Define the custom help function
-def custom_help(obj=None):
-    """
-    Custom help function to dynamically include ASCII art in help() output.
-    """
-    if (
-        obj is None or obj is sys.modules[__name__]
-    ):  # When `help()` is called for this module
-        print(model_metrics_logo)  # Print ASCII art first
-        print(detailed_doc)  # Print the detailed documentation
-    else:
-        original_help(obj)  # Use the original help for other objects
-
-
-# Backup the original help function
-original_help = builtins.help
-
-# Override the global help function in builtins
-builtins.help = custom_help

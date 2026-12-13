@@ -7,7 +7,6 @@ from statsmodels import stats
 from statsmodels.stats.stattools import durbin_watson
 import matplotlib.pyplot as plt
 from matplotlib.colors import to_rgb
-from matplotlib_venn import venn2
 from tqdm import tqdm
 from sklearn.pipeline import Pipeline
 from sklearn.metrics import (
@@ -1171,6 +1170,23 @@ def _venn_category_counts(y_true, y_pred_a, y_pred_b, cat):
     return a_only, b_only, both, outside, int(sub.sum())
 
 
+def _require_venn2():
+    """
+    Import `venn2` from the optional `matplotlib-venn` dependency.
+
+    Raises:
+    - ImportError: If `matplotlib-venn` is not installed.
+    """
+    try:
+        from matplotlib_venn import venn2
+    except ImportError as e:
+        raise ImportError(
+            "Venn diagrams require the optional 'matplotlib-venn' dependency. "
+            "Install it with: pip install model_metrics[venn]"
+        ) from e
+    return venn2
+
+
 def _draw_one_venn(
     ax,
     cat,
@@ -1215,6 +1231,7 @@ def _draw_one_venn(
     else:
         set_label_a, set_label_b = "", ""
 
+    venn2 = _require_venn2()
     v = venn2(
         subsets=(1, 1, 1),
         set_labels=(set_label_a, set_label_b),

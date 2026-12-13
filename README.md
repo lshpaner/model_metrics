@@ -51,6 +51,8 @@ The Model Metrics library is designed to facilitate the evaluation and interpret
 pip install model_metrics
 ```
 
+Optional extras: `model_metrics[shap]` (SHAP values), `model_metrics[plotly]` (interactive 3D partial dependence plots), `model_metrics[venn]` (`plot_overlap_venns`), or `model_metrics[all]`.
+
 ## Initializing the Model Metrics
 
 ```python

@@ -5,8 +5,6 @@ from matplotlib.colors import ListedColormap
 from sklearn.inspection import partial_dependence, PartialDependenceDisplay
 import os
 import numpy as np
-import plotly.graph_objects as go
-import plotly.offline as pyo
 import textwrap
 import warnings
 
@@ -410,6 +408,11 @@ def plot_3d_pdp(
         `html_file_path` or `html_file_name` is not provided.
         If `modebar_image_format` is not one of ``"png"``, ``"svg"``,
         ``"jpeg"``, or ``"webp"``.
+    ImportError
+        If an interactive plot or HTML output is requested and the optional
+        `plotly` dependency is not installed. Install it with
+        ``pip install model_metrics[plotly]``. ``plot_type="static"`` does
+        not need plotly.
 
     Notes
     -----
@@ -479,6 +482,18 @@ def plot_3d_pdp(
                 f"`html_file_path` and `html_file_name` must be"
                 f" provided for 'interactive' or 'both' plot types."
             )
+
+    # Plotly is optional; only interactive plots and HTML output need it
+    if plot_type in ["interactive", "both"] or save_plots in ["html", "both"]:
+        try:
+            import plotly.graph_objects as go
+            import plotly.offline as pyo
+        except ImportError as e:
+            raise ImportError(
+                "Interactive 3D partial dependence plots require the optional "
+                "'plotly' dependency. Install it with: "
+                "pip install model_metrics[plotly], or use plot_type='static'."
+            ) from e
 
     if zoom_out_factor is None:
         zoom_out_factor = 1.1  # Default to no zoom-out effect

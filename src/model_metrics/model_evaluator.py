@@ -49,6 +49,7 @@ from model_metrics.metrics_utils import (
     _resolve_classes,
     _is_multiclass_model,
     _class_support,
+    _require_venn2,
     _calibration_bins,
     _calibration_ci,
     _CALIBRATION_STRATEGIES,
@@ -4221,7 +4222,11 @@ def plot_overlap_venns(
     TypeError
         If model_a or model_b is supplied but does not implement a
         .predict() method.
+    ImportError
+        If the optional `matplotlib-venn` dependency is not installed.
+        Install it with ``pip install model_metrics[venn]``.
     """
+    _require_venn2()
     _reject_multiclass("plot_overlap_venns", y=y_true)
     y_true = np.asarray(y_true).ravel().astype(int)
 

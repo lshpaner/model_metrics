@@ -19,16 +19,20 @@ Before you install `model_metrics`, ensure your system meets the following requi
 
 Additionally, `model_metrics` depends on the following packages, which will be automatically installed when you install `model_metrics`:
 
-- `matplotlib`: version `3.5.3` or higher, but capped below `3.11`
-- `matplotlib-venn`: version `1.0.0` or higher, but capped at `1.1.2`
-- `numpy`: version `1.21.6` or higher, but capped below `2.2`
-- `pandas`: version `1.3.5` or higher, but capped below `2.3`
-- `plotly`: version `5.18.0` or higher, but capped below `5.25`
+- `matplotlib`: version `3.5.3` or higher
+- `numpy`: version `1.21.6` or higher
+- `pandas`: version `1.3.5` or higher
 - `scikit-learn`: version `1.0.2` or higher
 - `scipy`: version `1.7.3` or higher
-- `statsmodels`: version `0.13` or higher, but capped below `0.15`
-- `shap`: version `0.51` or higher, but capped below `0.54` (Python 3.11+); version `0.41.0` or higher, but capped below `0.50` (Python 3.10 and below)
+- `statsmodels`: version `0.13` or higher
 - `tqdm`: version `4.66.4` or higher
+
+Optional extras, installed only when requested:
+
+- `shap` (`pip install model_metrics[shap]`): SHAP values in `ModelCalculator`
+- `plotly` (`pip install model_metrics[plotly]`): interactive 3D partial dependence plots
+- `matplotlib-venn` (`pip install model_metrics[venn]`): `plot_overlap_venns`
+- everything above: `pip install model_metrics[all]`
 
 ## 💾 Installation
 
@@ -78,7 +82,7 @@ If you use `model_metrics` in your research or projects, please consider citing 
   month        = feb,
   year         = 2025,
   publisher    = {Zenodo},
-  version      = {0.0.7a4},
+  version      = {0.0.7a5},
   doi          = {10.5281/zenodo.14879819},
   url          = {https://doi.org/10.5281/zenodo.14879819}
 }

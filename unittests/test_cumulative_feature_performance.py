@@ -677,7 +677,9 @@ def test_string_missing_value_reaches_the_model(clf_bundle):
     show_cumulative_feature_performance(
         model, X, y, metrics=["roc_auc"], missing_value="MISSING", proba_func=_pf
     )
-    assert seen[0]["c5"] == object
+    # object under pandas < 3, StringDtype under pandas >= 3
+    c5 = seen[0]["c5"]
+    assert pd.api.types.is_object_dtype(c5) or pd.api.types.is_string_dtype(c5)
     assert seen[-1].map(pd.api.types.is_numeric_dtype).all()
 
 
