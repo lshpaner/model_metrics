@@ -91,6 +91,7 @@ Usage
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import pickle
 import re
@@ -101,30 +102,38 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import pandas as pd
+
+
 # model_tuner is optional. If it is installed we use its loader so that
 # anything it does at save time is mirrored at load time; otherwise we fall
 # back to joblib (which reads plain pickles too), then to pickle itself.
-try:  # pragma: no cover - trivial
-    from model_tuner import loadObjects as _mt_load
-
-    _BACKEND = "model_tuner"
-except ImportError:  # pragma: no cover - trivial
-    _mt_load = None
+# Availability is checked without importing, so importing model_metrics never
+# runs model_tuner's import-time code; the loader is imported on first use.
+def _has_module(name: str) -> bool:
     try:
-        import joblib as _joblib
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):  # e.g. sys.modules[name] is None
+        return False
 
-        _BACKEND = "joblib"
-    except ImportError:
-        _joblib = None
-        _BACKEND = "pickle"
+
+if _has_module("model_tuner"):
+    _BACKEND = "model_tuner"
+elif _has_module("joblib"):
+    _BACKEND = "joblib"
+else:
+    _BACKEND = "pickle"
 
 
 def _default_loader(path: str):
     """Read one serialized artifact using the best backend available."""
-    if _mt_load is not None:
-        return _mt_load(path)
+    if _BACKEND == "model_tuner":
+        from model_tuner import loadObjects
+
+        return loadObjects(path)
     if _BACKEND == "joblib":
-        return _joblib.load(path)
+        import joblib
+
+        return joblib.load(path)
     with open(path, "rb") as fh:
         return pickle.load(fh)
 

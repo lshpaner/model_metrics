@@ -2,6 +2,7 @@
 extras.
 """
 
+import os
 import subprocess
 import sys
 
@@ -51,6 +52,30 @@ def test_import_does_not_replace_builtin_help():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+def test_import_does_not_import_model_tuner(tmp_path):
+    """A stand-in model_tuner that patches builtins.help on import must not
+    run when model_metrics is imported; it is still chosen as the loader."""
+    fake = tmp_path / "model_tuner"
+    fake.mkdir()
+    (fake / "__init__.py").write_text(
+        "import builtins\n"
+        "builtins.help = lambda *a, **k: None\n"
+        "def loadObjects(path):\n"
+        "    return 'loaded by model_tuner'\n"
+    )
+    code = (
+        "import builtins, sys; before = builtins.help; "
+        "import model_metrics; "
+        "from model_metrics import model_registry as mr; "
+        "assert 'model_tuner' not in sys.modules, 'model_tuner was imported'; "
+        "assert builtins.help is before, 'builtins.help was replaced'; "
+        "assert mr.backend() == 'model_tuner', mr.backend(); "
+        "assert mr._default_loader('x') == 'loaded by model_tuner'"
+    )
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    subprocess.run([sys.executable, "-c", code], check=True, env=env)
+
+
 def test_module_doc_carries_logo_and_docs():
     assert model_metrics.model_metrics_logo in model_metrics.__doc__
     assert "Documentation: https://lshpaner.github.io" in model_metrics.__doc__
@@ -92,9 +117,7 @@ def test_3d_pdp_interactive_without_plotly_raises(block_module, pdp_bundle, tmp_
         )
 
 
-def test_3d_pdp_static_works_without_plotly(
-    block_module, pdp_bundle, monkeypatch
-):
+def test_3d_pdp_static_works_without_plotly(block_module, pdp_bundle, monkeypatch):
     import matplotlib.pyplot as plt
 
     monkeypatch.setattr(plt, "show", lambda *a, **k: None)
