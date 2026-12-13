@@ -400,6 +400,53 @@ def _y_for_model(y, idx, n_models, n_expected=None, name=None):
     return y_i
 
 
+def _binary_model_inputs(model, X, y_prob, y, model_title):
+    """
+    Resolve model or probability inputs into binary (name, y_true, y_prob)
+    triples, one per model.
+
+    Accepts the same inputs as the plotting functions: a model or list of
+    models with `X`, or `y_prob` as one array or a list of arrays. `y` may be
+    shared or a per-model list (external validation cohorts).
+
+    Returns:
+    - list of (str, np.ndarray, np.ndarray): model title, labels as int 0/1,
+      and positive-class probabilities.
+
+    Raises:
+    - ValueError: If inputs are missing, a model is multiclass, or labels
+      are not binary 0/1.
+    """
+    if y is None:
+        raise ValueError("`y` (true labels) is required.")
+    models, y_probs, n_models = validate_and_normalize_inputs(model, X, y_prob)
+    names = normalize_model_titles(model_title, n_models)
+
+    out = []
+    for idx, (mod, name) in enumerate(zip(models, names)):
+        if y_probs is not None:
+            p = np.asarray(y_probs[idx], dtype=float)
+            if p.ndim == 2:
+                if p.shape[1] != 2:
+                    raise ValueError(
+                        f"'{name}' has probabilities for {p.shape[1]} classes; "
+                        "this function supports binary classification only."
+                    )
+                p = p[:, 1]
+            y_true = _y_for_model(y, idx, n_models, len(p), name)
+        else:
+            y_true, p, _, _ = get_predictions(mod, X, y, None, None, None)
+            p = np.asarray(p, dtype=float)
+        y_true = np.asarray(y_true).ravel()
+        labels = np.unique(y_true)
+        if not np.isin(labels, [0, 1]).all():
+            raise ValueError(
+                f"Binary labels coded 0/1 are required; '{name}' has labels {labels}."
+            )
+        out.append((name, y_true.astype(int), p.ravel()))
+    return out
+
+
 def _prepare_group_category(group_category, y_true, name):
     """
     Validate and align `group_category` against `y_true` for grouped
@@ -505,6 +552,55 @@ def compute_classification_metrics(y_true, y_pred, y_prob, threshold, decimal_pl
     }
 
 
+def _bootstrap_metric_cis(
+    y_true, y_prob, n_bootstraps=1000, ci_level=0.95, random_state=None, decimal_places=3
+):
+    """
+    Percentile bootstrap confidence intervals for AUC ROC, Average Precision,
+    and Brier Score.
+
+    Rows are resampled with replacement; resamples that contain a single
+    class are skipped, since AUC and AP are undefined for them.
+
+    Returns:
+    - dict mapping "<metric> <level>% CI" to a "(lower, upper)" string.
+
+    Raises:
+    - ValueError: If `n_bootstraps` is below 1 or `ci_level` is not in (0, 1).
+    """
+    if not isinstance(n_bootstraps, (int, np.integer)) or n_bootstraps < 1:
+        raise ValueError(f"`n_bootstraps` must be a positive integer, got {n_bootstraps!r}.")
+    if not 0 < ci_level < 1:
+        raise ValueError(f"`ci_level` must be between 0 and 1, got {ci_level!r}.")
+
+    yt = np.asarray(y_true).ravel().astype(int)
+    yp = np.asarray(y_prob, dtype=float).ravel()
+    n = len(yt)
+    rng = np.random.default_rng(random_state)
+
+    scores = {"AUC ROC": [], "Average Precision": [], "Brier Score": []}
+    for _ in range(n_bootstraps):
+        idx = rng.integers(0, n, n)
+        yt_b, yp_b = yt[idx], yp[idx]
+        if yt_b.min() == yt_b.max():
+            continue
+        scores["AUC ROC"].append(roc_auc_score(yt_b, yp_b))
+        scores["Average Precision"].append(average_precision_score(yt_b, yp_b))
+        scores["Brier Score"].append(brier_score_loss(yt_b, yp_b))
+
+    pct = f"{ci_level * 100:g}%"
+    tail = (1 - ci_level) / 2 * 100
+    d = decimal_places
+    out = {}
+    for metric, vals in scores.items():
+        if vals:
+            lo, hi = np.percentile(vals, [tail, 100 - tail])
+            out[f"{metric} {pct} CI"] = f"({lo:.{d}f}, {hi:.{d}f})"
+        else:
+            out[f"{metric} {pct} CI"] = ""
+    return out
+
+
 def _class_support(y_true, c):
     """One-vs-rest support for class `c` in `y_true`: 'n = 1,234, 4.1%'."""
     y_arr = np.asarray(y_true).ravel()
@@ -538,7 +634,7 @@ def _calibration_bins(y_true, y_prob, n_bins, strategy="uniform"):
     - dict with numpy arrays, one entry per non-empty bin:
       "mean_pred" (mean predicted probability), "frac_pos" (observed
       fraction of positives), "n" (samples in bin), "events" (positives
-      in bin).
+      in bin), "min_pred" and "max_pred" (range of predictions in bin).
 
     Raises:
     - ValueError: If `strategy` is not "uniform" or "quantile", if `y_prob`
@@ -577,6 +673,11 @@ def _calibration_bins(y_true, y_prob, n_bins, strategy="uniform"):
     events = np.bincount(bin_ids, weights=y_pos, minlength=n_bins)
     pred_sum = np.bincount(bin_ids, weights=y_prob, minlength=n_bins)
 
+    pred_min = np.full(n_bins, np.inf)
+    pred_max = np.full(n_bins, -np.inf)
+    np.minimum.at(pred_min, bin_ids, y_prob)
+    np.maximum.at(pred_max, bin_ids, y_prob)
+
     keep = n != 0
     n, events, pred_sum = n[keep], events[keep], pred_sum[keep]
     return {
@@ -584,6 +685,8 @@ def _calibration_bins(y_true, y_prob, n_bins, strategy="uniform"):
         "frac_pos": events / n,
         "n": n,
         "events": events.astype(int),
+        "min_pred": pred_min[keep],
+        "max_pred": pred_max[keep],
     }
 
 

@@ -8,6 +8,11 @@ from .partial_dependence import *
 from .delong_test import *
 from .align_features import *
 from .funnel_plot import *
+from .calibration_stats import *
+from .decision_curve import *
+from .reclassification import *
+from .subgroup_forest import *
+from .delong_heatmap import *
 from .logo import *
 
 # Detailed Documentation

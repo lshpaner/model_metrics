@@ -51,7 +51,7 @@ The Model Metrics library is designed to facilitate the evaluation and interpret
 pip install model_metrics
 ```
 
-Optional extras: `model_metrics[shap]` (SHAP values), `model_metrics[plotly]` (interactive 3D partial dependence plots), `model_metrics[venn]` (`plot_overlap_venns`), or `model_metrics[all]`.
+Optional extras: `model_metrics[shap]` (SHAP values), `model_metrics[plotly]` (interactive 3D partial dependence plots), `model_metrics[venn]` (`plot_overlap_venns`), `model_metrics[all]` (all three), and `model_metrics[dca]` (decision curve analysis; installed separately because its `lifelines` dependency requires `pandas` below 3).
 
 ## Initializing the Model Metrics
 

@@ -22,6 +22,8 @@ keywords = [
     "roc-curve",
     "precision-recall",
     "calibration",
+    "decision-curve-analysis",
+    "net-reclassification-improvement",
     "confusion-matrix",
     "feature-importance",
     "feature-selection",
@@ -53,6 +55,8 @@ classifiers = [
 shap = ["shap>=0.41.0"]
 plotly = ["plotly>=5.18.0"]
 venn = ["matplotlib-venn>=1.0.0"]
+# kept out of "all": dcurves depends on lifelines, which requires pandas < 3
+dca = ["dcurves>=1.1.0; python_version<'3.14'"]
 all = ["shap>=0.41.0", "plotly>=5.18.0", "matplotlib-venn>=1.0.0"]
 
 # Correct place for URLs under [project.urls]

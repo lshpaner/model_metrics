@@ -32,7 +32,10 @@ Optional extras, installed only when requested:
 - `shap` (`pip install model_metrics[shap]`): SHAP values in `ModelCalculator`
 - `plotly` (`pip install model_metrics[plotly]`): interactive 3D partial dependence plots
 - `matplotlib-venn` (`pip install model_metrics[venn]`): `plot_overlap_venns`
-- everything above: `pip install model_metrics[all]`
+- `dcurves` (`pip install model_metrics[dca]`): decision curve analysis in `show_decision_curve`
+- `shap`, `plotly`, and `matplotlib-venn` together: `pip install model_metrics[all]`
+
+`dca` is not part of `all` because `dcurves` depends on `lifelines`, which currently requires `pandas` below 3.
 
 ## 💾 Installation
 

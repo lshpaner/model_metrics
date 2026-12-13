@@ -18,12 +18,20 @@ jobs:
           # older stack: guards the lower end of the supported range
           - name: older-stack
             python-version: "3.10"
+            # dcurves needs pandas >= 2.2.3, so DCA tests are skipped here
+            extras: "shap,plotly,venn"
             pins: >-
               numpy==1.26.4 pandas==2.0.3 matplotlib==3.7.5
               scikit-learn==1.3.2 scipy==1.11.4 statsmodels==0.14.1
           # latest releases: catches breakage from new numpy/pandas/matplotlib
           - name: latest-stack
             python-version: "3.13"
+            extras: "all"
+            pins: ""
+          # decision curves: dcurves -> lifelines currently caps pandas < 3
+          - name: dca
+            python-version: "3.12"
+            extras: "all,dca"
             pins: ""
 
     steps:
@@ -34,13 +42,13 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install package with all extras
+      - name: Install package with extras
         run: |
           python -m pip install --upgrade pip
-          pip install ${{ matrix.pins }} -e ".[all]" pytest
+          pip install ${{ matrix.pins }} -e ".[${{ matrix.extras }}]" pytest
 
       - name: Show resolved versions
-        run: pip list | grep -iE "^(numpy|pandas|matplotlib|scikit-learn|scipy|statsmodels|shap|plotly|matplotlib-venn) "
+        run: pip list | grep -iE "^(numpy|pandas|matplotlib|scikit-learn|scipy|statsmodels|shap|plotly|matplotlib-venn|dcurves) "
 
       - name: Run tests
         run: python -m pytest unittests -q

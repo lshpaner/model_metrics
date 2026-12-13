@@ -82,7 +82,7 @@ def test_module_doc_carries_logo_and_docs():
     assert f"Version: {model_metrics.__version__}" in model_metrics.__doc__
 
 
-@pytest.mark.parametrize("missing", ["plotly", "matplotlib_venn", "shap"])
+@pytest.mark.parametrize("missing", ["plotly", "matplotlib_venn", "shap", "dcurves"])
 def test_package_imports_without_optional_extra(missing):
     """The core package must import when an optional extra is absent."""
     code = (

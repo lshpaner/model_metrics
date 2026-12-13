@@ -30,6 +30,7 @@ from sklearn.metrics import (
 
 from model_metrics.delong_test import delong_roc_test, hanley_mcneil_auc_test
 
+from model_metrics.calibration_stats import _slope_citl
 from model_metrics.metrics_utils import (
     normalize_model_titles,
     get_predictions,
@@ -50,6 +51,7 @@ from model_metrics.metrics_utils import (
     _is_multiclass_model,
     _class_support,
     _require_venn2,
+    _bootstrap_metric_cis,
     _calibration_bins,
     _calibration_ci,
     _CALIBRATION_STRATEGIES,
@@ -128,6 +130,10 @@ def summarize_model_performance(
     per_class=False,
     split_by_model=False,
     class_labels=None,
+    bootstrap_ci=False,
+    n_bootstraps=1000,
+    ci_level=0.95,
+    random_state=None,
 ):
     """
     Summarize performance metrics for classification or regression models.
@@ -194,6 +200,18 @@ def summarize_model_performance(
         order (position i names encoded class i). `y` may hold these names or
         the model's encoded labels. Output uses the names, and no label-
         mapping warning is raised.
+    bootstrap_ci : bool, default=False
+        Binary classification only. If True, adds percentile bootstrap
+        confidence intervals for AUC ROC, Average Precision, and Brier Score
+        as rows directly below each metric (for example "AUC ROC 95% CI").
+        Grouped output gets intervals for each group. Rows are resampled with
+        replacement; resamples containing a single class are skipped.
+    n_bootstraps : int, default=1000
+        Number of bootstrap resamples when `bootstrap_ci=True`.
+    ci_level : float, default=0.95
+        Confidence level for the bootstrap intervals.
+    random_state : int or None, default=None
+        Seed for the bootstrap resampling, for reproducible intervals.
 
     Returns
     -------
@@ -219,6 +237,8 @@ def summarize_model_performance(
         - If `per_class=True` is used with a binary model or with
           `group_category`.
         - If `split_by_model=True` is used without `per_class=True`.
+        - If `bootstrap_ci=True` is used with regression or multiclass
+          models, or `n_bootstraps` / `ci_level` are invalid.
     NotImplementedError
         If a k-fold model is passed for a multiclass task.
     """
@@ -253,6 +273,9 @@ def summarize_model_performance(
 
     if model_type == "classification" and overall_only:
         raise ValueError("'overall_only' only applies to regression models")
+
+    if bootstrap_ci and model_type != "classification":
+        raise ValueError("`bootstrap_ci` applies to binary classification only.")
 
     if average not in ("macro", "weighted", "micro"):
         raise ValueError("average must be 'macro', 'weighted', or 'micro'")
@@ -300,6 +323,11 @@ def summarize_model_performance(
                 is_multiclass = _is_multiclass_model(m, y)
 
             if is_multiclass:
+                if bootstrap_ci:
+                    raise ValueError(
+                        "`bootstrap_ci` applies to binary classification only; "
+                        f"'{name}' is multiclass."
+                    )
                 if model_threshold is not None or custom_threshold is not None:
                     raise ValueError(
                         "Thresholds do not apply to multiclass models; "
@@ -346,7 +374,19 @@ def summarize_model_performance(
                 y_pred_m = (np.asarray(y_prob_m) > float(threshold)).astype(int)
 
                 def _clf_metrics(yt, yp, pr):
-                    return compute_classification_metrics(yt, yp, pr, threshold)
+                    out = compute_classification_metrics(yt, yp, pr, threshold)
+                    if bootstrap_ci:
+                        out.update(
+                            _bootstrap_metric_cis(
+                                yt,
+                                pr,
+                                n_bootstraps,
+                                ci_level,
+                                random_state,
+                                decimal_places,
+                            )
+                        )
+                    return out
 
                 def _skip_group(yt):
                     return len(np.unique(yt)) < 2
@@ -542,6 +582,15 @@ def summarize_model_performance(
             "Brier Score",
             "Model Threshold",
         ]
+        # bootstrap interval rows sit directly below their metric
+        if bootstrap_ci:
+            pct = f"{ci_level * 100:g}%"
+            with_ci = []
+            for c in metric_order:
+                with_ci.append(c)
+                if c in ("Average Precision", "AUC ROC", "Brier Score"):
+                    with_ci.append(f"{c} {pct} CI")
+            metric_order = with_ci
         # multiclass rows carry no threshold
         metric_order = [c for c in metric_order if c in metrics_df.columns]
         if per_class:
@@ -602,6 +651,8 @@ def summarize_model_performance(
             # non-grouped: drop Group col if present and transpose (models as columns)
             if "Group" in metrics_df.columns:
                 metrics_df = metrics_df.drop(columns=["Group"], errors="ignore")
+            if bootstrap_ci:
+                metrics_df = metrics_df[["Model"] + metric_order]
             metrics_df = metrics_df.set_index("Model").T.reset_index()
             metrics_df.rename(columns={"index": "Metrics"}, inplace=True)
             metrics_df.columns.name = None
@@ -2952,6 +3003,7 @@ def show_calibration_curve(
     ci_method="wilson",
     ci_level=0.95,
     show_bin_counts=False,
+    show_calibration_slope=False,
     **kwargs,
 ):
     """
@@ -3023,6 +3075,10 @@ def show_calibration_curve(
       strictly between 0 and 1.
     - show_bin_counts (bool, default=False): Annotate each calibration
       point with the number of samples in its bin.
+    - show_calibration_slope (bool, default=False): Append the calibration
+      slope and calibration-in-the-large (CITL) to each legend entry, next
+      to the Brier score. A slope of 1 and CITL of 0 are ideal. See
+      `calibration_metrics` for the definitions and confidence intervals.
 
     Raises:
     - ValueError: If `strategy` is not "uniform" or "quantile".
@@ -3082,6 +3138,17 @@ def show_calibration_curve(
             show_bin_counts=show_bin_counts,
             fontsize=tick_fontsize,
         )
+
+    # Legend statistics shared by every plotting path
+    def _stat_parts(yt, yp):
+        parts = []
+        if show_brier_score:
+            parts.append(f"Brier: {brier_score_loss(yt, yp):.{brier_decimals}f}")
+        if show_calibration_slope:
+            (slope, _), (citl, _) = _slope_citl(yt, yp)
+            parts.append(f"Slope: {slope:.{brier_decimals}f}")
+            parts.append(f"CITL: {citl:.{brier_decimals}f}")
+        return parts
 
     if group_category is not None and (overlay or subplots):
         raise ValueError(
@@ -3160,10 +3227,7 @@ def show_calibration_curve(
                 yt = (y_true_arr == c).astype(int)
                 cal = _calibration_bins(yt, y_prob_curr[:, j], bins, strategy)
                 prob_true, prob_pred = cal["frac_pos"], cal["mean_pred"]
-                parts = []
-                if show_brier_score:
-                    c_brier = brier_score_loss(yt, y_prob_curr[:, j])
-                    parts.append(f"Brier: {c_brier:.{brier_decimals}f}")
+                parts = _stat_parts(yt, y_prob_curr[:, j])
                 if show_class_counts:
                     parts.append(_class_support(y_true_arr, c))
                 legend_label = f"{c} vs rest"
@@ -3245,12 +3309,10 @@ def show_calibration_curve(
 
                 cal = _calibration_bins(y_group, prob_group, bins, strategy)
                 prob_true, prob_pred = cal["frac_pos"], cal["mean_pred"]
-                brier = (
-                    brier_score_loss(y_group, prob_group) if show_brier_score else None
-                )
+                parts = _stat_parts(y_group, prob_group)
                 legend_label = f"{group_val}"
-                if show_brier_score:
-                    legend_label += f" (Brier: {brier:.{brier_decimals}f})"
+                if parts:
+                    legend_label += f" ({'; '.join(parts)})"
 
                 (line,) = ax.plot(
                     prob_pred,
@@ -3298,12 +3360,10 @@ def show_calibration_curve(
         # STANDARD CALIBRATION
         cal = _calibration_bins(y_true, y_prob_curr, bins, strategy)
         prob_true, prob_pred = cal["frac_pos"], cal["mean_pred"]
-        brier_score = (
-            brier_score_loss(y_true, y_prob_curr) if show_brier_score else None
-        )
+        parts = _stat_parts(y_true, y_prob_curr)
         legend_label = f"{name}"
-        if show_brier_score:
-            legend_label += f" (Brier: {brier_score:.{brier_decimals}f})"
+        if parts:
+            legend_label += f" ({'; '.join(parts)})"
 
         # PLOT IN OVERLAY
         if overlay:
