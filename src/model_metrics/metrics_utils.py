@@ -1490,7 +1490,7 @@ def _require_venn2():
     except ImportError as e:
         raise ImportError(
             "Venn diagrams require the optional 'matplotlib-venn' dependency. "
-            "Install it with: pip install model_metrics[venn]"
+            "Install it with: pip install matplotlib-venn (or pip install model_metrics[venn])"
         ) from e
     return venn2
 

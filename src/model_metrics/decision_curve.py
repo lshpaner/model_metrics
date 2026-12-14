@@ -31,7 +31,7 @@ def _require_dcurves():
     except ImportError as e:
         raise ImportError(
             "Decision curve analysis requires the optional 'dcurves' dependency. "
-            "Install it with: pip install model_metrics[dca]"
+            "Install it with: pip install dcurves (or pip install model_metrics[dca])"
         ) from e
     return dca
 

@@ -492,7 +492,8 @@ def plot_3d_pdp(
             raise ImportError(
                 "Interactive 3D partial dependence plots require the optional "
                 "'plotly' dependency. Install it with: "
-                "pip install model_metrics[plotly], or use plot_type='static'."
+                "pip install plotly (or pip install model_metrics[plotly]), or use "
+                "plot_type='static'."
             ) from e
 
     if zoom_out_factor is None:
