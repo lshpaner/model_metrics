@@ -52,6 +52,7 @@ from model_metrics.metrics_utils import (
     _class_support,
     _require_venn2,
     _bootstrap_metric_cis,
+    _resolve_bootstrap_metrics,
     _calibration_bins,
     _calibration_ci,
     _CALIBRATION_STRATEGIES,
@@ -136,6 +137,8 @@ def summarize_model_performance(
     random_state=None,
     ci_method="percentile",
     stratified=False,
+    bootstrap_metrics=None,
+    progress_bar=True,
 ):
     """
     Summarize performance metrics for classification or regression models.
@@ -203,12 +206,13 @@ def summarize_model_performance(
         the model's encoded labels. Output uses the names, and no label-
         mapping warning is raised.
     bootstrap_ci : bool, default=False
-        Binary classification only. If True, adds percentile bootstrap
-        confidence intervals for AUC ROC, Average Precision, and Brier Score
-        as rows directly below each metric (for example "AUC ROC 95% CI").
+        Binary classification only. If True, adds bootstrap confidence
+        intervals as rows directly below each metric (for example
+        "AUC ROC 95% CI"), for the metrics chosen in `bootstrap_metrics`.
         Grouped output gets intervals for each group. Rows are resampled with
-        replacement, each the size of the original data; resamples containing
-        a single class are skipped.
+        replacement, each resample the size of the original data; resamples
+        containing a single class are skipped. Threshold-based metrics keep
+        the model's threshold fixed across resamples.
     n_bootstraps : int, default=1000
         Number of bootstrap resamples when `bootstrap_ci=True`.
     ci_level : float, default=0.95
@@ -225,6 +229,16 @@ def summarize_model_performance(
     stratified : bool, default=False
         If True, resample events and non-events separately so every
         resample keeps the original event count. Useful for rare outcomes.
+    bootstrap_metrics : None, "all", str, or list of str, default=None
+        Metrics to bootstrap. None or "all" covers every metric in the
+        table: Precision/PPV, Average Precision, Sensitivity/Recall,
+        Specificity, F1-Score, AUC ROC, and Brier Score. Pass a subset by
+        table name or alias, for example ``["auc", "brier", "recall"]``
+        (aliases: precision, ppv, average_precision, ap, recall,
+        sensitivity, specificity, f1, auc, roc_auc, brier).
+    progress_bar : bool, default=True
+        Show a tqdm progress bar for each model (and group) while
+        bootstrapping.
 
     Returns
     -------
@@ -251,7 +265,8 @@ def summarize_model_performance(
           `group_category`.
         - If `split_by_model=True` is used without `per_class=True`.
         - If `bootstrap_ci=True` is used with regression or multiclass
-          models, or `n_bootstraps` / `ci_level` / `ci_method` are invalid.
+          models, or `n_bootstraps` / `ci_level` / `ci_method` /
+          `bootstrap_metrics` are invalid.
     NotImplementedError
         If a k-fold model is passed for a multiclass task.
     """
@@ -289,6 +304,8 @@ def summarize_model_performance(
 
     if bootstrap_ci and model_type != "classification":
         raise ValueError("`bootstrap_ci` applies to binary classification only.")
+    if bootstrap_ci:
+        _resolve_bootstrap_metrics(bootstrap_metrics)  # fail fast on bad names
 
     if average not in ("macro", "weighted", "micro"):
         raise ValueError("average must be 'macro', 'weighted', or 'micro'")
@@ -359,7 +376,7 @@ def summarize_model_performance(
                 )
                 y_pred_m = np.asarray(classes)[np.argmax(y_prob_m, axis=1)]
 
-                def _clf_metrics(yt, yp, pr):
+                def _clf_metrics(yt, yp, pr, desc=None):
                     return compute_multiclass_metrics(
                         yt, yp, pr, classes, average, decimal_places
                     )
@@ -386,19 +403,23 @@ def summarize_model_performance(
                     )
                 y_pred_m = (np.asarray(y_prob_m) > float(threshold)).astype(int)
 
-                def _clf_metrics(yt, yp, pr):
+                def _clf_metrics(yt, yp, pr, desc=name):
                     out = compute_classification_metrics(yt, yp, pr, threshold)
                     if bootstrap_ci:
                         out.update(
                             _bootstrap_metric_cis(
                                 yt,
                                 pr,
-                                n_bootstraps,
-                                ci_level,
-                                random_state,
-                                decimal_places,
-                                ci_method,
-                                stratified,
+                                y_pred=yp,
+                                metrics=bootstrap_metrics,
+                                n_bootstraps=n_bootstraps,
+                                ci_level=ci_level,
+                                random_state=random_state,
+                                decimal_places=decimal_places,
+                                ci_method=ci_method,
+                                stratified=stratified,
+                                progress_bar=progress_bar,
+                                desc=f"Bootstrapping {desc}",
                             )
                         )
                     return out
@@ -446,7 +467,9 @@ def summarize_model_performance(
                     y_prob_g = np.asarray(y_prob_m)[idx]
                     y_pred_g = np.asarray(y_pred_m)[idx]
                     g_row = {"Model": name, "Group": str(g)}
-                    g_row.update(_clf_metrics(y_true_g, y_pred_g, y_prob_g))
+                    g_row.update(
+                        _clf_metrics(y_true_g, y_pred_g, y_prob_g, f"{name} ({g})")
+                    )
                     metrics_data.append(g_row)
 
         else:  # regression
@@ -599,11 +622,12 @@ def summarize_model_performance(
         ]
         # bootstrap interval rows sit directly below their metric
         if bootstrap_ci:
+            boot_selected = _resolve_bootstrap_metrics(bootstrap_metrics)
             pct = f"{ci_level * 100:g}%"
             with_ci = []
             for c in metric_order:
                 with_ci.append(c)
-                if c in ("Average Precision", "AUC ROC", "Brier Score"):
+                if c in boot_selected:
                     with_ci.append(f"{c} {pct} CI")
             metric_order = with_ci
         # multiclass rows carry no threshold

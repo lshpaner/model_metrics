@@ -591,11 +591,27 @@ def _bca_acceleration(theta_jack):
     return float(np.sum(d**3) / den) if den > 0 else 0.0
 
 
-def _jackknife_replicates(metric, y_true, y_prob, max_groups=500, seed=0):
+def _count_metric(metric, tp, fp, fn, tn):
+    """A confusion-count metric from counts (scalars or arrays), with 0/0 = 0
+    as in scikit-learn's ``zero_division=0``."""
+    tp, fp, fn, tn = (np.asarray(v, dtype=float) for v in (tp, fp, fn, tn))
+    num, den = {
+        "Precision/PPV": (tp, tp + fp),
+        "Sensitivity/Recall": (tp, tp + fn),
+        "Specificity": (tn, tn + fp),
+        "F1-Score": (2 * tp, 2 * tp + fp + fn),
+    }[metric]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(den > 0, num / np.where(den > 0, den, 1), 0.0)
+
+
+def _jackknife_replicates(metric, y_true, y_prob, y_pred=None, max_groups=500, seed=0):
     """
-    Jackknife replicates for one metric: exact leave-one-out for AUC and
-    Brier Score; for Average Precision, exact up to `max_groups` rows and a
-    grouped (delete-a-block) jackknife with `max_groups` blocks beyond that.
+    Jackknife replicates for one metric. Exact leave-one-out for AUC, Brier
+    Score, and the confusion-count metrics (removing a row only changes one
+    cell of the confusion matrix); for Average Precision, exact up to
+    `max_groups` rows and a grouped (delete-a-block) jackknife with
+    `max_groups` blocks beyond that.
     """
     n = len(y_true)
     if metric == "AUC ROC":
@@ -603,6 +619,21 @@ def _jackknife_replicates(metric, y_true, y_prob, max_groups=500, seed=0):
     if metric == "Brier Score":
         sq = (y_true - y_prob) ** 2
         return (sq.sum() - sq) / (n - 1)
+    if metric in _COUNT_METRICS:
+        pos, pp = y_true == 1, y_pred == 1
+        tp, fp = np.sum(pos & pp), np.sum(~pos & pp)
+        fn, tn = np.sum(pos & ~pp), np.sum(~pos & ~pp)
+        # value after removing one row of each cell type
+        loo = {
+            (1, 1): _count_metric(metric, tp - 1, fp, fn, tn),
+            (0, 1): _count_metric(metric, tp, fp - 1, fn, tn),
+            (1, 0): _count_metric(metric, tp, fp, fn - 1, tn),
+            (0, 0): _count_metric(metric, tp, fp, fn, tn - 1),
+        }
+        out = np.empty(n)
+        for (yt_v, yp_v), val in loo.items():
+            out[(y_true == yt_v) & (y_pred == yp_v)] = val
+        return out
     # Average Precision
     if n <= max_groups:
         blocks = [np.array([i]) for i in range(n)]
@@ -623,25 +654,106 @@ def _jackknife_replicates(metric, y_true, y_prob, max_groups=500, seed=0):
     return np.asarray(reps)
 
 
+# metrics summarize_model_performance can bootstrap, in table order
+BOOTSTRAP_METRICS = (
+    "Precision/PPV",
+    "Average Precision",
+    "Sensitivity/Recall",
+    "Specificity",
+    "F1-Score",
+    "AUC ROC",
+    "Brier Score",
+)
+_COUNT_METRICS = ("Precision/PPV", "Sensitivity/Recall", "Specificity", "F1-Score")
+_BOOTSTRAP_ALIASES = {
+    "precision": "Precision/PPV",
+    "ppv": "Precision/PPV",
+    "average_precision": "Average Precision",
+    "ap": "Average Precision",
+    "recall": "Sensitivity/Recall",
+    "sensitivity": "Sensitivity/Recall",
+    "specificity": "Specificity",
+    "f1": "F1-Score",
+    "f1_score": "F1-Score",
+    "auc": "AUC ROC",
+    "roc_auc": "AUC ROC",
+    "auc_roc": "AUC ROC",
+    "brier": "Brier Score",
+    "brier_score": "Brier Score",
+}
+
+
+def _resolve_bootstrap_metrics(metrics):
+    """
+    Map `bootstrap_metrics` to table metric names, in table order.
+
+    Accepts None or "all" (every metric), a single name, or a list. Names
+    may be the table labels ("AUC ROC") or short aliases ("auc").
+
+    Raises:
+    - ValueError: For an unknown name or an empty selection.
+    """
+    if metrics is None or (isinstance(metrics, str) and metrics.lower() == "all"):
+        return list(BOOTSTRAP_METRICS)
+    if isinstance(metrics, str):
+        metrics = [metrics]
+    chosen = set()
+    for m in metrics:
+        key = m if m in BOOTSTRAP_METRICS else _BOOTSTRAP_ALIASES.get(str(m).lower())
+        if key is None:
+            raise ValueError(
+                f"Unknown bootstrap metric {m!r}. Choose from {list(BOOTSTRAP_METRICS)} "
+                f"or the aliases {sorted(_BOOTSTRAP_ALIASES)}."
+            )
+        chosen.add(key)
+    if not chosen:
+        raise ValueError("`bootstrap_metrics` selects no metrics.")
+    return [m for m in BOOTSTRAP_METRICS if m in chosen]
+
+
+def _metric_values(metrics, yt, yp, pr):
+    """Unrounded values of the selected metrics for one sample."""
+    out = {}
+    if any(m in _COUNT_METRICS for m in metrics):
+        pos, pp = yt == 1, yp == 1
+        tp, fp = np.sum(pos & pp), np.sum(~pos & pp)
+        fn, tn = np.sum(pos & ~pp), np.sum(~pos & ~pp)
+    for m in metrics:
+        if m in _COUNT_METRICS:
+            out[m] = float(_count_metric(m, tp, fp, fn, tn))
+        elif m == "AUC ROC":
+            out[m] = roc_auc_score(yt, pr)
+        elif m == "Average Precision":
+            out[m] = average_precision_score(yt, pr)
+        else:  # Brier Score
+            out[m] = float(np.mean((yt - pr) ** 2))
+    return out
+
+
 def _bootstrap_metric_cis(
     y_true,
     y_prob,
+    y_pred=None,
+    metrics=None,
     n_bootstraps=1000,
     ci_level=0.95,
     random_state=None,
     decimal_places=3,
     ci_method="percentile",
     stratified=False,
+    progress_bar=True,
+    desc="Bootstrapping",
 ):
     """
-    Bootstrap confidence intervals for AUC ROC, Average Precision, and
-    Brier Score.
+    Bootstrap confidence intervals for classification metrics.
 
-    Each resample draws n rows with replacement, keeping labels paired with
-    their predictions. With `stratified=True`, events and non-events are
-    resampled separately, so every resample keeps the original event count;
-    otherwise resamples with a single class are skipped, since AUC and AP are
-    undefined for them.
+    Each resample draws n rows with replacement, keeping labels, predicted
+    labels, and probabilities together. Threshold-based metrics (precision,
+    recall, specificity, F1) use the predicted labels as given, so the
+    threshold stays fixed across resamples. With `stratified=True`, events
+    and non-events are resampled separately, so every resample keeps the
+    original event count; otherwise resamples with a single class are
+    skipped.
 
     Interval methods:
     - "percentile": the alpha/2 and 1 - alpha/2 quantiles of the bootstrap
@@ -652,12 +764,21 @@ def _bootstrap_metric_cis(
       comes from the share of bootstrap estimates below the full-sample
       estimate; the acceleration from jackknife replicates.
 
+    Parameters:
+    - y_true, y_prob: Labels (0/1) and positive-class probabilities.
+    - y_pred: Predicted labels at the model's threshold. Required when a
+      threshold-based metric is selected.
+    - metrics: None or "all" for every metric in `BOOTSTRAP_METRICS`, or a
+      list of names / aliases.
+    - progress_bar: Show a tqdm progress bar labelled `desc`.
+
     Returns:
     - dict mapping "<metric> <level>% CI" to a "(lower, upper)" string.
 
     Raises:
     - ValueError: If `n_bootstraps` is below 1, `ci_level` is not in (0, 1),
-      or `ci_method` is unknown.
+      `ci_method` or a metric is unknown, or `y_pred` is missing for a
+      threshold-based metric.
     """
     if not isinstance(n_bootstraps, (int, np.integer)) or n_bootstraps < 1:
         raise ValueError(
@@ -669,21 +790,20 @@ def _bootstrap_metric_cis(
         raise ValueError(
             f"`ci_method` must be one of {_BOOTSTRAP_CI_METHODS}, got {ci_method!r}."
         )
+    metrics = _resolve_bootstrap_metrics(metrics)
+    if y_pred is None and any(m in _COUNT_METRICS for m in metrics):
+        raise ValueError("`y_pred` is required for threshold-based metrics.")
 
     yt = np.asarray(y_true).ravel().astype(int)
-    yp = np.asarray(y_prob, dtype=float).ravel()
+    pr = np.asarray(y_prob, dtype=float).ravel()
+    yp = np.zeros_like(yt) if y_pred is None else np.asarray(y_pred).ravel().astype(int)
     n = len(yt)
     rng = np.random.default_rng(random_state)
     pos_idx, neg_idx = np.flatnonzero(yt == 1), np.flatnonzero(yt == 0)
 
-    metric_funcs = {
-        "AUC ROC": roc_auc_score,
-        "Average Precision": average_precision_score,
-        "Brier Score": brier_score_loss,
-    }
-    estimates = {k: f(yt, yp) for k, f in metric_funcs.items()}
-    scores = {k: [] for k in metric_funcs}
-    for _ in range(n_bootstraps):
+    estimates = _metric_values(metrics, yt, yp, pr)
+    scores = {m: [] for m in metrics}
+    for _ in tqdm(range(n_bootstraps), desc=desc, disable=not progress_bar):
         if stratified:
             idx = np.concatenate(
                 [
@@ -693,18 +813,18 @@ def _bootstrap_metric_cis(
             )
         else:
             idx = rng.integers(0, n, n)
-        yt_b, yp_b = yt[idx], yp[idx]
+        yt_b = yt[idx]
         if yt_b.min() == yt_b.max():
             continue
-        for k, f in metric_funcs.items():
-            scores[k].append(f(yt_b, yp_b))
+        for m, v in _metric_values(metrics, yt_b, yp[idx], pr[idx]).items():
+            scores[m].append(v)
 
     pct = f"{ci_level * 100:g}%"
     alpha = 1 - ci_level
     d = decimal_places
     out = {}
-    for metric, vals in scores.items():
-        vals = np.asarray(vals)
+    for metric in metrics:
+        vals = np.asarray(scores[metric])
         key = f"{metric} {pct} CI"
         if vals.size == 0:
             out[key] = ""
@@ -718,7 +838,7 @@ def _bootstrap_metric_cis(
                 prop = np.mean(vals < est)
                 prop = np.clip(prop, 0.5 / vals.size, 1 - 0.5 / vals.size)
                 z0 = norm.ppf(prop)
-                a = _bca_acceleration(_jackknife_replicates(metric, yt, yp))
+                a = _bca_acceleration(_jackknife_replicates(metric, yt, pr, yp))
                 z = norm.ppf([alpha / 2, 1 - alpha / 2])
                 adj = norm.cdf(z0 + (z0 + z) / (1 - a * (z0 + z)))
                 lo, hi = np.quantile(vals, adj)
