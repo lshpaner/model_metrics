@@ -38,6 +38,8 @@ __pycache__/
 
 # CSV files (because most (if not all) contain identifying patient information
 *.csv
+# pdf files
+*.pdf
 .DS_Store
 
 # Distribution / packaging
