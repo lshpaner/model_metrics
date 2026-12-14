@@ -665,52 +665,6 @@ BOOTSTRAP_METRICS = (
     "Brier Score",
 )
 _COUNT_METRICS = ("Precision/PPV", "Sensitivity/Recall", "Specificity", "F1-Score")
-_BOOTSTRAP_ALIASES = {
-    "precision": "Precision/PPV",
-    "ppv": "Precision/PPV",
-    "average_precision": "Average Precision",
-    "ap": "Average Precision",
-    "recall": "Sensitivity/Recall",
-    "sensitivity": "Sensitivity/Recall",
-    "specificity": "Specificity",
-    "f1": "F1-Score",
-    "f1_score": "F1-Score",
-    "auc": "AUC ROC",
-    "roc_auc": "AUC ROC",
-    "auc_roc": "AUC ROC",
-    "brier": "Brier Score",
-    "brier_score": "Brier Score",
-}
-
-
-def _resolve_bootstrap_metrics(metrics):
-    """
-    Map `bootstrap_metrics` to table metric names, in table order.
-
-    Accepts None or "all" (every metric), a single name, or a list. Names
-    may be the table labels ("AUC ROC") or short aliases ("auc").
-
-    Raises:
-    - ValueError: For an unknown name or an empty selection.
-    """
-    if metrics is None or (isinstance(metrics, str) and metrics.lower() == "all"):
-        return list(BOOTSTRAP_METRICS)
-    if isinstance(metrics, str):
-        metrics = [metrics]
-    chosen = set()
-    for m in metrics:
-        key = m if m in BOOTSTRAP_METRICS else _BOOTSTRAP_ALIASES.get(str(m).lower())
-        if key is None:
-            raise ValueError(
-                f"Unknown bootstrap metric {m!r}. Choose from {list(BOOTSTRAP_METRICS)} "
-                f"or the aliases {sorted(_BOOTSTRAP_ALIASES)}."
-            )
-        chosen.add(key)
-    if not chosen:
-        raise ValueError("`bootstrap_metrics` selects no metrics.")
-    return [m for m in BOOTSTRAP_METRICS if m in chosen]
-
-
 def _metric_values(metrics, yt, yp, pr):
     """Unrounded values of the selected metrics for one sample."""
     out = {}
@@ -738,7 +692,6 @@ def _bootstrap_metric_cis(
     n_bootstraps=1000,
     ci_level=0.95,
     random_state=None,
-    decimal_places=3,
     ci_method="percentile",
     stratified=False,
     progress_bar=True,
@@ -768,12 +721,12 @@ def _bootstrap_metric_cis(
     - y_true, y_prob: Labels (0/1) and positive-class probabilities.
     - y_pred: Predicted labels at the model's threshold. Required when a
       threshold-based metric is selected.
-    - metrics: None or "all" for every metric in `BOOTSTRAP_METRICS`, or a
-      list of names / aliases.
+    - metrics: Metric names from `BOOTSTRAP_METRICS`; None means all.
     - progress_bar: Show a tqdm progress bar labelled `desc`.
 
     Returns:
-    - dict mapping "<metric> <level>% CI" to a "(lower, upper)" string.
+    - dict mapping each metric to (estimate, lower, upper) floats, unrounded.
+      The bounds are nan if no resample had both classes.
 
     Raises:
     - ValueError: If `n_bootstraps` is below 1, `ci_level` is not in (0, 1),
@@ -790,7 +743,10 @@ def _bootstrap_metric_cis(
         raise ValueError(
             f"`ci_method` must be one of {_BOOTSTRAP_CI_METHODS}, got {ci_method!r}."
         )
-    metrics = _resolve_bootstrap_metrics(metrics)
+    metrics = list(BOOTSTRAP_METRICS) if metrics is None else list(metrics)
+    unknown = [m for m in metrics if m not in BOOTSTRAP_METRICS]
+    if unknown:
+        raise ValueError(f"Unknown bootstrap metric(s) {unknown}; choose from {list(BOOTSTRAP_METRICS)}.")
     if y_pred is None and any(m in _COUNT_METRICS for m in metrics):
         raise ValueError("`y_pred` is required for threshold-based metrics.")
 
@@ -819,17 +775,14 @@ def _bootstrap_metric_cis(
         for m, v in _metric_values(metrics, yt_b, yp[idx], pr[idx]).items():
             scores[m].append(v)
 
-    pct = f"{ci_level * 100:g}%"
     alpha = 1 - ci_level
-    d = decimal_places
     out = {}
     for metric in metrics:
         vals = np.asarray(scores[metric])
-        key = f"{metric} {pct} CI"
-        if vals.size == 0:
-            out[key] = ""
-            continue
         est = estimates[metric]
+        if vals.size == 0:
+            out[metric] = (est, np.nan, np.nan)
+            continue
         if ci_method == "bca":
             if np.all(vals == vals[0]):
                 lo = hi = float(vals[0])
@@ -849,7 +802,7 @@ def _bootstrap_metric_cis(
                 if ci_method == "basic"
                 else (q_lo, q_hi)
             )
-        out[key] = f"({lo:.{d}f}, {hi:.{d}f})"
+        out[metric] = (float(est), float(lo), float(hi))
     return out
 
 

@@ -52,7 +52,6 @@ from model_metrics.metrics_utils import (
     _class_support,
     _require_venn2,
     _bootstrap_metric_cis,
-    _resolve_bootstrap_metrics,
     _calibration_bins,
     _calibration_ci,
     _CALIBRATION_STRATEGIES,
@@ -137,7 +136,6 @@ def summarize_model_performance(
     random_state=None,
     ci_method="percentile",
     stratified=False,
-    bootstrap_metrics=None,
     progress_bar=True,
 ):
     """
@@ -206,10 +204,11 @@ def summarize_model_performance(
         the model's encoded labels. Output uses the names, and no label-
         mapping warning is raised.
     bootstrap_ci : bool, default=False
-        Binary classification only. If True, adds bootstrap confidence
-        intervals as rows directly below each metric (for example
-        "AUC ROC 95% CI"), for the metrics chosen in `bootstrap_metrics`.
-        Grouped output gets intervals for each group. Rows are resampled with
+        Binary classification only. If True, bootstraps every metric in the
+        table (Precision/PPV, Average Precision, Sensitivity/Recall,
+        Specificity, F1-Score, AUC ROC, Brier Score) and shows each as
+        "estimate (lower, upper)" in its own cell; Model Threshold is
+        unchanged. Grouped output gets intervals for each group. Rows are resampled with
         replacement, each resample the size of the original data; resamples
         containing a single class are skipped. Threshold-based metrics keep
         the model's threshold fixed across resamples.
@@ -229,13 +228,6 @@ def summarize_model_performance(
     stratified : bool, default=False
         If True, resample events and non-events separately so every
         resample keeps the original event count. Useful for rare outcomes.
-    bootstrap_metrics : None, "all", str, or list of str, default=None
-        Metrics to bootstrap. None or "all" covers every metric in the
-        table: Precision/PPV, Average Precision, Sensitivity/Recall,
-        Specificity, F1-Score, AUC ROC, and Brier Score. Pass a subset by
-        table name or alias, for example ``["auc", "brier", "recall"]``
-        (aliases: precision, ppv, average_precision, ap, recall,
-        sensitivity, specificity, f1, auc, roc_auc, brier).
     progress_bar : bool, default=True
         Show a tqdm progress bar for each model (and group) while
         bootstrapping.
@@ -265,8 +257,7 @@ def summarize_model_performance(
           `group_category`.
         - If `split_by_model=True` is used without `per_class=True`.
         - If `bootstrap_ci=True` is used with regression or multiclass
-          models, or `n_bootstraps` / `ci_level` / `ci_method` /
-          `bootstrap_metrics` are invalid.
+          models, or `n_bootstraps` / `ci_level` / `ci_method` are invalid.
     NotImplementedError
         If a k-fold model is passed for a multiclass task.
     """
@@ -304,8 +295,6 @@ def summarize_model_performance(
 
     if bootstrap_ci and model_type != "classification":
         raise ValueError("`bootstrap_ci` applies to binary classification only.")
-    if bootstrap_ci:
-        _resolve_bootstrap_metrics(bootstrap_metrics)  # fail fast on bad names
 
     if average not in ("macro", "weighted", "micro"):
         raise ValueError("average must be 'macro', 'weighted', or 'micro'")
@@ -406,22 +395,26 @@ def summarize_model_performance(
                 def _clf_metrics(yt, yp, pr, desc=name):
                     out = compute_classification_metrics(yt, yp, pr, threshold)
                     if bootstrap_ci:
-                        out.update(
-                            _bootstrap_metric_cis(
-                                yt,
-                                pr,
-                                y_pred=yp,
-                                metrics=bootstrap_metrics,
-                                n_bootstraps=n_bootstraps,
-                                ci_level=ci_level,
-                                random_state=random_state,
-                                decimal_places=decimal_places,
-                                ci_method=ci_method,
-                                stratified=stratified,
-                                progress_bar=progress_bar,
-                                desc=f"Bootstrapping {desc}",
-                            )
+                        cis = _bootstrap_metric_cis(
+                            yt,
+                            pr,
+                            y_pred=yp,
+                            n_bootstraps=n_bootstraps,
+                            ci_level=ci_level,
+                            random_state=random_state,
+                            ci_method=ci_method,
+                            stratified=stratified,
+                            progress_bar=progress_bar,
+                            desc=f"Bootstrapping {desc}",
                         )
+                        # estimate and interval share one cell
+                        d = decimal_places
+                        for m, (est, lo, hi) in cis.items():
+                            out[m] = (
+                                f"{est:.{d}f} ({lo:.{d}f}, {hi:.{d}f})"
+                                if np.isfinite(lo)
+                                else f"{est:.{d}f}"
+                            )
                     return out
 
                 def _skip_group(yt):
@@ -620,16 +613,6 @@ def summarize_model_performance(
             "Brier Score",
             "Model Threshold",
         ]
-        # bootstrap interval rows sit directly below their metric
-        if bootstrap_ci:
-            boot_selected = _resolve_bootstrap_metrics(bootstrap_metrics)
-            pct = f"{ci_level * 100:g}%"
-            with_ci = []
-            for c in metric_order:
-                with_ci.append(c)
-                if c in boot_selected:
-                    with_ci.append(f"{c} {pct} CI")
-            metric_order = with_ci
         # multiclass rows carry no threshold
         metric_order = [c for c in metric_order if c in metrics_df.columns]
         if per_class:
@@ -690,8 +673,6 @@ def summarize_model_performance(
             # non-grouped: drop Group col if present and transpose (models as columns)
             if "Group" in metrics_df.columns:
                 metrics_df = metrics_df.drop(columns=["Group"], errors="ignore")
-            if bootstrap_ci:
-                metrics_df = metrics_df[["Model"] + metric_order]
             metrics_df = metrics_df.set_index("Model").T.reset_index()
             metrics_df.rename(columns={"index": "Metrics"}, inplace=True)
             metrics_df.columns.name = None
@@ -714,6 +695,14 @@ def summarize_model_performance(
         return
 
     # **Manual formatting**
+    if bootstrap_ci:
+        method_label = {"percentile": "percentile", "basic": "basic", "bca": "BCa"}[
+            ci_method
+        ]
+        boot_note = (
+            f"Values: estimate ({ci_level * 100:g}% CI); {method_label} bootstrap, "
+            f"{n_bootstraps:,} resamples" + (", stratified." if stratified else ".")
+        )
     if not return_df:
         if model_type == "classification":
             # Handle grouped vs non-grouped separately
@@ -721,6 +710,8 @@ def summarize_model_performance(
                 # Grouped cases: skip transposed printing, just print the table as-is
                 print("Grouped Model Performance Metrics:")
                 print(metrics_df.to_string(index=False))
+                if bootstrap_ci:
+                    print(boot_note)
                 return
 
             # Non-grouped classification: safe to transpose
@@ -755,6 +746,8 @@ def summarize_model_performance(
                 )
                 print(row)
             print(separator)
+            if bootstrap_ci:
+                print(boot_note)
 
         else:
             # Regression formatting with all columns right-aligned
